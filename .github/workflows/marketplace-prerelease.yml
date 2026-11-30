@@ -1,0 +1,269 @@
+# Publish a Marketplace / Open VSX *pre-release* of redhat.ansible from `next`.
+#
+# Versioning (Ansible CalVer):
+#   - main stable uses YY.month.patch (month 1–12), e.g. 26.12.1
+#   - next Marketplace pre-release uses the YY.13.patch preview band so it
+#     stays above December (and other month) stables, e.g. 26.13.0
+#   - channel is vsce/ovsx --pre-release (not even/odd minors)
+#
+# Important (GitHub Actions):
+#   workflow_dispatch only appears in the Actions UI when this file exists on
+#   the *default* branch (`main`). After merging to `next`, land the same
+#   workflow on `main` (follow-up PR). The workflow always builds from `next`
+#   (or a pin SHA on that line), never from whatever branch you are editing.
+#
+# Manual: Actions → Marketplace pre-release
+#   1) dry_run=true, sha empty → packages tip of next; note the commit in the summary
+#   2) smoke-test that VSIX
+#   3) dry_run=false with sha=<smoke-tested commit> → rebuild+publish that pin only
+name: Marketplace pre-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Marketplace version (YY.13.patch preview band, e.g. 26.13.0). Must be > current stable."
+        required: true
+        type: string
+        default: "26.13.0"
+      sha:
+        description: "Commit SHA on next to package. Required when dry_run=false (pin the smoke-tested build). Empty + dry_run=true → tip of next."
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Build + upload VSIX artifact only (do not publish)"
+        required: true
+        type: boolean
+        default: true
+      publish_marketplace:
+        description: "Publish to VS Code Marketplace (ignored when dry_run)"
+        required: true
+        type: boolean
+        default: true
+      publish_openvsx:
+        description: "Publish to Open VSX (ignored when dry_run)"
+        required: true
+        type: boolean
+        default: true
+
+concurrency:
+  group: marketplace-prerelease
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      vsix: ${{ steps.meta.outputs.vsix }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - name: Resolve checkout ref
+        id: ref
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          sha="${INPUT_SHA}"
+          # trim whitespace
+          sha="${sha#"${sha%%[![:space:]]*}"}"
+          sha="${sha%"${sha##*[![:space:]]}"}"
+
+          if [[ -n "${sha}" ]]; then
+            if [[ ! "${sha}" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+              echo "::error::sha must be a git commit hash (7–40 hex chars)."
+              exit 1
+            fi
+            echo "ref=${sha}" >> "$GITHUB_OUTPUT"
+          elif [[ "${INPUT_DRY_RUN}" == "true" ]]; then
+            echo "ref=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::sha is required when dry_run=false so publish ships the smoke-tested commit, not a newer tip of next."
+            exit 1
+          fi
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          # Always take content from the next line (tip or pin), never an arbitrary dispatch branch.
+          repository: ansible/vscode-ansible
+          ref: ${{ steps.ref.outputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ensure ref is on next history
+        env:
+          RESOLVED_REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          set -euo pipefail
+          git fetch origin next:refs/remotes/origin/next
+          tip="$(git rev-parse HEAD)"
+          next_tip="$(git rev-parse origin/next)"
+          if [[ "${tip}" != "${next_tip}" ]] && ! git merge-base --is-ancestor "${tip}" origin/next; then
+            echo "::error::Commit ${tip} is not on origin/next (resolved ref was ${RESOLVED_REF})."
+            exit 1
+          fi
+          echo "Packaging commit ${tip} (on next)"
+
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Validate and stamp version
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
+          INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION#v}"
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be MAJOR.MINOR.PATCH (no -alpha/-next). Got: ${INPUT_VERSION}"
+            exit 1
+          fi
+
+          minor="${version#*.}"
+          minor="${minor%%.*}"
+          if [[ "$minor" != "13" ]]; then
+            echo "::warning::Recommended preview band is YY.13.patch (got minor=${minor}). Confirm this will stay above main stable CalVer YY.month.patch."
+          fi
+
+          pnpm pkg set "version=${version}"
+          sha="$(git rev-parse HEAD)"
+          vsix="ansible-${version}.vsix"
+
+          {
+            echo "version=${version}"
+            echo "vsix=${vsix}"
+            echo "sha=${sha}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Marketplace pre-release package"
+            echo
+            echo "- Version: \`${version}\` (pre-release channel)"
+            echo "- Commit: \`${sha}\`"
+            echo "- Dry run: \`${INPUT_DRY_RUN}\`"
+            echo "- Marketplace: \`${INPUT_PUBLISH_MARKETPLACE}\`"
+            echo "- Open VSX: \`${INPUT_PUBLISH_OPENVSX}\`"
+            echo
+            echo "For publish, re-run with **dry_run=false** and **sha=${sha}** so the smoke-tested commit is what ships."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Compile and bundle
+        run: pnpm run vscode:prepublish
+
+      - name: Package pre-release VSIX
+        env:
+          VSIX: ${{ steps.meta.outputs.vsix }}
+        run: |
+          set -euo pipefail
+          pnpm exec vsce package --pre-release --no-dependencies --out "${VSIX}"
+          ls -la "${VSIX}"
+
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ${{ steps.meta.outputs.vsix }}
+          path: ${{ steps.meta.outputs.vsix }}
+          archive: false
+          retention-days: 14
+
+  publish:
+    needs: package
+    if: >-
+      inputs.dry_run == false &&
+      (inputs.publish_marketplace == true || inputs.publish_openvsx == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: ansible/vscode-ansible
+          ref: ${{ needs.package.outputs.sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ needs.package.outputs.vsix }}
+          path: .
+
+      # @vscode/vsce@3.9.x supports --pat / VSCE_PAT and --azure-credential, not --oidc.
+      - name: Publish to VS Code Marketplace
+        if: ${{ inputs.publish_marketplace == true }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          VSIX: ${{ needs.package.outputs.vsix }}
+        run: |
+          set -euo pipefail
+          test -f "${VSIX}"
+          if [[ -z "${VSCE_PAT:-}" ]]; then
+            echo "::error::VSCE_PAT secret is required to publish (vsce 3.9.x has no --oidc)."
+            exit 1
+          fi
+          pnpm exec vsce publish --pre-release --skip-duplicate -p "${VSCE_PAT}" \
+            --packagePath "${VSIX}"
+
+      - name: Publish to Open VSX
+        if: ${{ inputs.publish_openvsx == true }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          VSIX: ${{ needs.package.outputs.vsix }}
+        run: |
+          set -euo pipefail
+          test -f "${VSIX}"
+          if [[ -z "${OVSX_PAT:-}" ]]; then
+            echo "::error::OVSX_PAT secret is required to publish to Open VSX."
+            exit 1
+          fi
+          pnpm dlx ovsx publish --pre-release --skip-duplicate -p "${OVSX_PAT}" \
+            "${VSIX}"
+
+      - name: Summary
+        env:
+          PUB_VERSION: ${{ needs.package.outputs.version }}
+          PUB_SHA: ${{ needs.package.outputs.sha }}
+          INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
+          INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
+        run: |
+          {
+            echo "## Published"
+            echo
+            echo "- Extension: \`redhat.ansible\`"
+            echo "- Version: \`${PUB_VERSION}\` (Marketplace pre-release)"
+            echo "- Commit: \`${PUB_SHA}\`"
+            echo "- Marketplace: \`${INPUT_PUBLISH_MARKETPLACE}\`"
+            echo "- Open VSX: \`${INPUT_PUBLISH_OPENVSX}\`"
+            echo
+            echo "Users: Extensions → Ansible → **Switch to Pre-Release Version**."
+          } >> "$GITHUB_STEP_SUMMARY"
