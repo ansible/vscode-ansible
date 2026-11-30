@@ -1,0 +1,207 @@
+# Publish a Marketplace / Open VSX *pre-release* of redhat.ansible from `next`.
+#
+# Versioning (Ansible CalVer):
+#   - main stable uses YY.month.patch (month 1–12), e.g. 26.12.1
+#   - next Marketplace pre-release uses the YY.13.patch preview band so it
+#     stays above December (and other month) stables, e.g. 26.13.0
+#   - channel is vsce/ovsx --pre-release (not even/odd minors)
+#
+# Manual: Actions → Marketplace pre-release → Run workflow (branch `next`).
+# Prefer dry_run=true first, then re-run with dry_run=false after smoke + approval.
+name: Marketplace pre-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Marketplace version (YY.13.patch preview band, e.g. 26.13.0). Must be > current stable."
+        required: true
+        type: string
+        default: "26.13.0"
+      dry_run:
+        description: "Build + upload VSIX artifact only (do not publish)"
+        required: true
+        type: boolean
+        default: true
+      publish_marketplace:
+        description: "Publish to VS Code Marketplace (ignored when dry_run)"
+        required: true
+        type: boolean
+        default: true
+      publish_openvsx:
+        description: "Publish to Open VSX (ignored when dry_run)"
+        required: true
+        type: boolean
+        default: true
+
+concurrency:
+  group: marketplace-prerelease-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      vsix: ${{ steps.meta.outputs.vsix }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Validate and stamp version
+        id: meta
+        run: |
+          set -euo pipefail
+          version="${{ inputs.version }}"
+          version="${version#v}"
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be MAJOR.MINOR.PATCH (no -alpha/-next). Got: ${{ inputs.version }}"
+            exit 1
+          fi
+
+          minor="${version#*.}"
+          minor="${minor%%.*}"
+          if [[ "$minor" != "13" ]]; then
+            echo "::warning::Recommended preview band is YY.13.patch (got minor=${minor}). Confirm this will stay above main stable CalVer YY.month.patch."
+          fi
+
+          pnpm pkg set "version=${version}"
+          sha="$(git rev-parse HEAD)"
+          vsix="ansible-${version}.vsix"
+
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "vsix=${vsix}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Marketplace pre-release package"
+            echo
+            echo "- Version: \`${version}\` (pre-release channel)"
+            echo "- Commit: \`${sha}\`"
+            echo "- Dry run: \`${{ inputs.dry_run }}\`"
+            echo "- Marketplace: \`${{ inputs.publish_marketplace }}\`"
+            echo "- Open VSX: \`${{ inputs.publish_openvsx }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Compile and bundle
+        run: pnpm run vscode:prepublish
+
+      - name: Package pre-release VSIX
+        run: |
+          set -euo pipefail
+          pnpm exec vsce package --pre-release --no-dependencies \
+            --out "${{ steps.meta.outputs.vsix }}"
+          ls -la "${{ steps.meta.outputs.vsix }}"
+
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ${{ steps.meta.outputs.vsix }}
+          path: ${{ steps.meta.outputs.vsix }}
+          archive: false
+          retention-days: 14
+
+  publish:
+    needs: package
+    if: ${{ inputs.dry_run == false && (inputs.publish_marketplace == true || inputs.publish_openvsx == true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ needs.package.outputs.vsix }}
+          path: .
+
+      # Match main publish: Trusted Publishing (OIDC) in GHA, with PAT secrets as
+      # fallback when OIDC is not configured for this environment yet.
+      - name: Publish to VS Code Marketplace
+        if: ${{ inputs.publish_marketplace == true }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          set -euo pipefail
+          vsix="${{ needs.package.outputs.vsix }}"
+          test -f "$vsix"
+          if pnpm exec vsce publish --pre-release --skip-duplicate --oidc \
+            --packagePath "$vsix"; then
+            echo "Published via vsce OIDC"
+          elif [[ -n "${VSCE_PAT:-}" ]]; then
+            pnpm exec vsce publish --pre-release --skip-duplicate -p "$VSCE_PAT" \
+              --packagePath "$vsix"
+          else
+            echo "::error::Marketplace publish failed (OIDC) and VSCE_PAT is empty"
+            exit 1
+          fi
+
+      - name: Publish to Open VSX
+        if: ${{ inputs.publish_openvsx == true }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -euo pipefail
+          vsix="${{ needs.package.outputs.vsix }}"
+          test -f "$vsix"
+          if pnpm dlx ovsx publish --pre-release --skip-duplicate --trusted-publishing \
+            "$vsix"; then
+            echo "Published via ovsx trusted publishing"
+          elif [[ -n "${OVSX_PAT:-}" ]]; then
+            pnpm dlx ovsx publish --pre-release --skip-duplicate -p "$OVSX_PAT" \
+              "$vsix"
+          else
+            echo "::error::Open VSX publish failed (trusted publishing) and OVSX_PAT is empty"
+            exit 1
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "## Published"
+            echo
+            echo "- Extension: \`redhat.ansible\`"
+            echo "- Version: \`${{ needs.package.outputs.version }}\` (Marketplace pre-release)"
+            echo "- Commit: \`${{ needs.package.outputs.sha }}\`"
+            echo "- Marketplace: \`${{ inputs.publish_marketplace }}\`"
+            echo "- Open VSX: \`${{ inputs.publish_openvsx }}\`"
+            echo
+            echo "Users: Extensions → Ansible → **Switch to Pre-Release Version**."
+          } >> "$GITHUB_STEP_SUMMARY"
