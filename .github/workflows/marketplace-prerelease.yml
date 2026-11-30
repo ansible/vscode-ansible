@@ -85,9 +85,11 @@ jobs:
           sha="$(git rev-parse HEAD)"
           vsix="ansible-${version}.vsix"
 
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "vsix=${vsix}" >> "$GITHUB_OUTPUT"
-          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=${version}"
+            echo "vsix=${vsix}"
+            echo "sha=${sha}"
+          } >> "$GITHUB_OUTPUT"
 
           {
             echo "## Marketplace pre-release package"
