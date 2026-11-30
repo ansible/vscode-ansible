@@ -42,7 +42,22 @@ permissions:
   contents: read
 
 jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require next branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "${REF}" != "refs/heads/next" ]]; then
+            echo "::error::Marketplace pre-release may only run from refs/heads/next (got ${REF})."
+            exit 1
+          fi
+
   package:
+    needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -52,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          ref: ${{ github.ref }}
+          ref: next
           persist-credentials: false
 
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
@@ -65,13 +80,17 @@ jobs:
 
       - name: Validate and stamp version
         id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
+          INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
         run: |
           set -euo pipefail
-          version="${{ inputs.version }}"
-          version="${version#v}"
+          version="${INPUT_VERSION#v}"
 
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::version must be MAJOR.MINOR.PATCH (no -alpha/-next). Got: ${{ inputs.version }}"
+            echo "::error::version must be MAJOR.MINOR.PATCH (no -alpha/-next). Got: ${INPUT_VERSION}"
             exit 1
           fi
 
@@ -96,9 +115,9 @@ jobs:
             echo
             echo "- Version: \`${version}\` (pre-release channel)"
             echo "- Commit: \`${sha}\`"
-            echo "- Dry run: \`${{ inputs.dry_run }}\`"
-            echo "- Marketplace: \`${{ inputs.publish_marketplace }}\`"
-            echo "- Open VSX: \`${{ inputs.publish_openvsx }}\`"
+            echo "- Dry run: \`${INPUT_DRY_RUN}\`"
+            echo "- Marketplace: \`${INPUT_PUBLISH_MARKETPLACE}\`"
+            echo "- Open VSX: \`${INPUT_PUBLISH_OPENVSX}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install dependencies
@@ -108,11 +127,12 @@ jobs:
         run: pnpm run vscode:prepublish
 
       - name: Package pre-release VSIX
+        env:
+          VSIX: ${{ steps.meta.outputs.vsix }}
         run: |
           set -euo pipefail
-          pnpm exec vsce package --pre-release --no-dependencies \
-            --out "${{ steps.meta.outputs.vsix }}"
-          ls -la "${{ steps.meta.outputs.vsix }}"
+          pnpm exec vsce package --pre-release --no-dependencies --out "${VSIX}"
+          ls -la "${VSIX}"
 
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -124,7 +144,10 @@ jobs:
 
   publish:
     needs: package
-    if: ${{ inputs.dry_run == false && (inputs.publish_marketplace == true || inputs.publish_openvsx == true) }}
+    if: >-
+      github.ref == 'refs/heads/next' &&
+      inputs.dry_run == false &&
+      (inputs.publish_marketplace == true || inputs.publish_openvsx == true)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -132,9 +155,17 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - name: Require next branch
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" != "refs/heads/next" ]]; then
+            echo "::error::Marketplace pre-release publish may only run from refs/heads/next (got ${GITHUB_REF})."
+            exit 1
+          fi
+
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          ref: ${{ github.ref }}
+          ref: next
           persist-credentials: false
 
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
@@ -160,16 +191,16 @@ jobs:
         if: ${{ inputs.publish_marketplace == true }}
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          VSIX: ${{ needs.package.outputs.vsix }}
         run: |
           set -euo pipefail
-          vsix="${{ needs.package.outputs.vsix }}"
-          test -f "$vsix"
+          test -f "${VSIX}"
           if pnpm exec vsce publish --pre-release --skip-duplicate --oidc \
-            --packagePath "$vsix"; then
+            --packagePath "${VSIX}"; then
             echo "Published via vsce OIDC"
           elif [[ -n "${VSCE_PAT:-}" ]]; then
-            pnpm exec vsce publish --pre-release --skip-duplicate -p "$VSCE_PAT" \
-              --packagePath "$vsix"
+            pnpm exec vsce publish --pre-release --skip-duplicate -p "${VSCE_PAT}" \
+              --packagePath "${VSIX}"
           else
             echo "::error::Marketplace publish failed (OIDC) and VSCE_PAT is empty"
             exit 1
@@ -179,31 +210,36 @@ jobs:
         if: ${{ inputs.publish_openvsx == true }}
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          VSIX: ${{ needs.package.outputs.vsix }}
         run: |
           set -euo pipefail
-          vsix="${{ needs.package.outputs.vsix }}"
-          test -f "$vsix"
+          test -f "${VSIX}"
           if pnpm dlx ovsx publish --pre-release --skip-duplicate --trusted-publishing \
-            "$vsix"; then
+            "${VSIX}"; then
             echo "Published via ovsx trusted publishing"
           elif [[ -n "${OVSX_PAT:-}" ]]; then
-            pnpm dlx ovsx publish --pre-release --skip-duplicate -p "$OVSX_PAT" \
-              "$vsix"
+            pnpm dlx ovsx publish --pre-release --skip-duplicate -p "${OVSX_PAT}" \
+              "${VSIX}"
           else
             echo "::error::Open VSX publish failed (trusted publishing) and OVSX_PAT is empty"
             exit 1
           fi
 
       - name: Summary
+        env:
+          PUB_VERSION: ${{ needs.package.outputs.version }}
+          PUB_SHA: ${{ needs.package.outputs.sha }}
+          INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
+          INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
         run: |
           {
             echo "## Published"
             echo
             echo "- Extension: \`redhat.ansible\`"
-            echo "- Version: \`${{ needs.package.outputs.version }}\` (Marketplace pre-release)"
-            echo "- Commit: \`${{ needs.package.outputs.sha }}\`"
-            echo "- Marketplace: \`${{ inputs.publish_marketplace }}\`"
-            echo "- Open VSX: \`${{ inputs.publish_openvsx }}\`"
+            echo "- Version: \`${PUB_VERSION}\` (Marketplace pre-release)"
+            echo "- Commit: \`${PUB_SHA}\`"
+            echo "- Marketplace: \`${INPUT_PUBLISH_MARKETPLACE}\`"
+            echo "- Open VSX: \`${INPUT_PUBLISH_OPENVSX}\`"
             echo
             echo "Users: Extensions → Ansible → **Switch to Pre-Release Version**."
           } >> "$GITHUB_STEP_SUMMARY"
