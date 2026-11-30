@@ -241,12 +241,12 @@ Stable Marketplace builds continue to ship from **`main`** using CalVer `YY.mont
 
 The **`next`** rewrite publishes to the same extension id (`redhat.ansible`) on the **Pre-Release** channel. To keep pre-release **above** December (and other month) stables, use the preview band **`YY.13.patch`** (for example `26.13.0`). Months stay 1–12 for `main`; **13** is the `next` preview line, not a calendar month.
 
-Publish from GitHub Actions (do not rely on a laptop publish):
+Publish from GitHub Actions (do not rely on a laptop publish). The workflow file must exist on the **default branch (`main`)** for **Actions → Marketplace pre-release** to appear; after merging the workflow to `next`, land the same file on `main`. Every run packages content from **`next`** (tip or a pin SHA), not from an arbitrary dispatch branch.
 
-1. Actions → **Marketplace pre-release** → Run workflow on branch `next`.
+1. Actions → **Marketplace pre-release** (workflow present on `main`).
 2. Set **version** (for example `26.13.0`).
-3. First run with **dry_run=true** to build and download the VSIX; smoke-test locally.
-4. Re-run with **dry_run=false** (and Marketplace / Open VSX as needed). The **publish** job uses the `release` environment (approval + `VSCE_PAT` / `OVSX_PAT` or Trusted Publishing).
+3. First run with **dry_run=true** and **sha** empty → builds tip of `next`; note the **commit** in the job summary and download the VSIX artifact; smoke-test locally.
+4. Re-run with **dry_run=false**, **sha=<that commit>**, and Marketplace / Open VSX as needed. Publish requires `sha` so the smoke-tested commit is what ships (not a newer tip of `next`). The **publish** job uses the `release` environment (approval + `VSCE_PAT` / `OVSX_PAT`; `@vscode/vsce` 3.9.x uses PAT / Azure credential, not `--oidc`).
 
 In VS Code: Extensions → Ansible → **Switch to Pre-Release Version**.
 
