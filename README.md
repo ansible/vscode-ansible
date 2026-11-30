@@ -246,7 +246,7 @@ Publish from GitHub Actions (do not rely on a laptop publish). The workflow file
 1. Actions → **Marketplace pre-release** (workflow present on `main`).
 2. Set **version** (for example `26.13.0`).
 3. First run with **dry_run=true** and **sha** empty → builds tip of `next`; note the **commit** in the job summary and download the VSIX artifact; smoke-test locally.
-4. Re-run with **dry_run=false**, **sha=<that commit>**, and Marketplace / Open VSX as needed. Publish requires `sha` so the smoke-tested commit is what ships (not a newer tip of `next`). The **publish** job uses the `release` environment (approval + `VSCE_PAT` / `OVSX_PAT`; `@vscode/vsce` 3.9.x uses PAT / Azure credential, not `--oidc`).
+4. Re-run with **dry_run=false**, set **sha** to that smoke-tested commit, and enable Marketplace / Open VSX as needed. Publish requires `sha` so the smoke-tested commit is what ships (not a newer tip of `next`). The **publish** job uses the `release` environment (approval + `VSCE_PAT` / `OVSX_PAT`; `@vscode/vsce` 3.9.x uses PAT / Azure credential, not `--oidc`).
 
 In VS Code: Extensions → Ansible → **Switch to Pre-Release Version**.
 
