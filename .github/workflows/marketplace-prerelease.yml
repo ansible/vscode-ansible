@@ -149,7 +149,7 @@ jobs:
                 stable="${cand}"
                 break
               fi
-            done < <(jq -r '.allVersions | keys[]' <<<"${ovsx_meta}" | sort -V -r)
+            done < <(jq -r '.allVersions | keys[]' <<<"${ovsx_meta}" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V -r)
           fi
           if [[ ! "$stable" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Could not resolve a stable (preRelease=false) version from Open VSX (got: ${stable})."
