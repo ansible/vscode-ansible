@@ -148,6 +148,7 @@ jobs:
           wsl --list --verbose
           wsl -d ${{ env.WSL_DISTRO }} -- cat /etc/fedora-release
 
+      # libatomic: required by pnpm's native binary (libatomic.so.1)
       - name: Provision Fedora WSL2
         shell: powershell
         run: |
@@ -259,6 +260,7 @@ jobs:
           wsl --list --verbose
           wsl -d ${{ env.WSL_DISTRO }} -- cat /etc/fedora-release
 
+      # libatomic: required by pnpm's native binary (libatomic.so.1)
       - name: Provision Fedora WSL2
         shell: powershell
         run: |
