@@ -1,3 +1,4 @@
+# cspell:ignore openvsx OPENVSX
 # Publish a Marketplace / Open VSX *pre-release* of redhat.ansible from `next`.
 #
 # Versioning (Ansible CalVer):

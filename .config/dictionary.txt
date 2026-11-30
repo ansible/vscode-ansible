@@ -98,7 +98,6 @@ noconfirm
 npmjs
 nqry
 ollama
-openvsx
 ovsx
 pacman
 prek
