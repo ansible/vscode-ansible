@@ -235,6 +235,23 @@ code --install-extension ansible-next.vsix --force
 
 This build is not on the Marketplace. To produce one on demand, run **Nightly VSIX** from the Actions tab using branch `next`. A companion workflow on `main` calls that job on a nightly schedule.
 
+### Marketplace pre-release (`next`)
+
+Stable Marketplace builds continue to ship from **`main`** using CalVer `YY.month.patch` (month **1–12**), for example `26.12.1`.
+
+The **`next`** rewrite publishes to the same extension id (`redhat.ansible`) on the **Pre-Release** channel. To keep pre-release **above** December (and other month) stables, use the preview band **`YY.13.patch`** (for example `26.13.0`). Months stay 1–12 for `main`; **13** is the `next` preview line, not a calendar month.
+
+Publish from GitHub Actions (do not rely on a laptop publish). The workflow file must exist on the **default branch (`main`)** for **Actions → Marketplace pre-release** to appear; after merging the workflow to `next`, land the same file on `main`. Every run packages content from **`next`** (tip or a pin SHA), not from an arbitrary dispatch branch.
+
+1. Actions → **Marketplace pre-release** (workflow present on `main`).
+2. Set **version** (for example `26.13.0`).
+3. First run with **dry_run=true** and **sha** empty → builds tip of `next`; note the **commit** in the job summary and download the VSIX artifact; smoke-test locally.
+4. Re-run with **dry_run=false**, set **sha** to that smoke-tested commit, and enable Marketplace / Open VSX as needed. Publish requires `sha` so the smoke-tested commit is what ships (not a newer tip of `next`). The **publish** job uses the `release` environment (approval + `VSCE_PAT` / `OVSX_PAT`; `@vscode/vsce` 3.9.x uses PAT / Azure credential, not `--oidc`).
+
+In VS Code: Extensions → Ansible → **Switch to Pre-Release Version**.
+
+Further pre-release fixes bump the patch (`26.13.1`, `26.13.2`, …). When `main` moves to `27.1.x`, move the preview band to `27.13.x` so it stays higher than stable.
+
 ## Data and Telemetry
 
 The Ansible extension collects anonymous [usage data](USAGE_DATA.md) and sends
