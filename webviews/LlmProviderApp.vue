@@ -59,6 +59,24 @@ const {
                 </span>
               </div>
               <div class="provider-description">{{ provider.description }}</div>
+              <div v-if="provider.type === 'wca'" class="provider-notice">
+                <span
+                  class="codicon codicon-warning provider-notice-icon"
+                ></span>
+                <div>
+                  <div class="provider-notice-title">Notice</div>
+                  <div class="provider-notice-body">
+                    IBM is actively transitioning from Ansible Lightspeed with
+                    IBM watsonx Code Assistant to the new IBM Bob. Individual
+                    users can digitally convert at
+                    <a href="https://bob.ibm.com/" target="_blank"
+                      >https://bob.ibm.com/</a
+                    >, or if you are a member in an organization, please
+                    contact your Ansible administrator or IBM sales team to
+                    plan the transition to Bob.
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="provider-actions">
@@ -214,6 +232,44 @@ const {
   font-size: 12px;
   color: var(--vscode-descriptionForeground);
   line-height: 1.4;
+}
+
+.provider-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--vscode-inputValidation-warningBorder, #bf8803);
+  border-radius: 2px;
+  background: var(--vscode-inputValidation-warningBackground);
+}
+
+.provider-notice-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  font-size: 14px;
+  color: var(
+    --vscode-editorWarning-foreground,
+    var(--vscode-inputValidation-warningBorder, #bf8803)
+  );
+}
+
+.provider-notice-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-bottom: 2px;
+}
+
+.provider-notice-body {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--vscode-descriptionForeground);
+}
+
+.provider-notice-body a {
+  color: var(--vscode-textLink-foreground);
 }
 
 /* Provider actions */
