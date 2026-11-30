@@ -136,21 +136,41 @@ jobs:
             exit 1
           fi
 
-          minor="${version#*.}"
-          minor="${minor%%.*}"
-          if [[ "$minor" != "13" ]]; then
-            echo "::warning::Recommended preview band is YY.13.patch (got minor=${minor}). Confirm this will stay above main stable CalVer YY.month.patch."
+          # Resolve highest Open VSX version with preRelease=false (default endpoint can return a pre-release).
+          ovsx_meta="$(curl -fsSL https://open-vsx.org/api/redhat/ansible)"
+          if [[ "$(jq -r .preRelease <<<"${ovsx_meta}")" == "false" ]]; then
+            stable="$(jq -r .version <<<"${ovsx_meta}")"
+          else
+            stable=""
+            while read -r cand; do
+              [[ -n "${cand}" ]] || continue
+              cand_meta="$(curl -fsSL "https://open-vsx.org/api/redhat/ansible/${cand}")"
+              if [[ "$(jq -r .preRelease <<<"${cand_meta}")" == "false" ]]; then
+                stable="${cand}"
+                break
+              fi
+            done < <(jq -r '.allVersions | keys[]' <<<"${ovsx_meta}" | sort -V -r)
           fi
-
-          # Source of "current stable": latest non-pre-release on Open VSX (main package.json is 0.0.0 until release stamp).
-          stable="$(curl -fsSL https://open-vsx.org/api/redhat/ansible | jq -r .version)"
           if [[ ! "$stable" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Could not read a valid stable version from Open VSX (got: ${stable})."
+            echo "::error::Could not resolve a stable (preRelease=false) version from Open VSX (got: ${stable})."
             exit 1
           fi
+
+          # Hard-require YY.13.patch with the same CalVer year as current stable (e.g. 26.13.x while stable is 26.x).
+          stable_yy="${stable%%.*}"
+          if [[ ! "$version" =~ ^[0-9]+\.13\.[0-9]+$ ]]; then
+            echo "::error::Pre-release version must be YY.13.patch (got ${version})."
+            exit 1
+          fi
+          preview_yy="${version%%.*}"
+          if [[ "$preview_yy" != "$stable_yy" ]]; then
+            echo "::error::Pre-release year ${preview_yy} must match current stable year ${stable_yy} (stable ${stable}). Use ${stable_yy}.13.patch."
+            exit 1
+          fi
+
           if [[ "$version" == "$stable" ]] || \
              [[ "$(printf '%s\n%s\n' "$stable" "$version" | sort -V | tail -n1)" != "$version" ]]; then
-            echo "::error::Pre-release version ${version} must be greater than current stable on main (${stable})."
+            echo "::error::Pre-release version ${version} must be greater than current stable (${stable})."
             exit 1
           fi
           echo "Version ${version} is greater than stable ${stable}."
@@ -259,7 +279,7 @@ jobs:
           if [[ "${rc}" -ne 0 ]]; then
             exit "${rc}"
           fi
-          if printf '%s\n' "${out}" | grep -qiE 'already exists|skip(ping)? duplicate|version .* exists'; then
+          if printf '%s\n' "${out}" | grep -qiE 'already exists|already published|skip(ping)? duplicate|version .* exists'; then
             echo "result=skipped_duplicate" >> "$GITHUB_OUTPUT"
           else
             echo "result=published" >> "$GITHUB_OUTPUT"
@@ -278,8 +298,9 @@ jobs:
             echo "::error::OVSX_PAT secret is required to publish to Open VSX."
             exit 1
           fi
+          # next has no ovsx lockentry; pin an explicit CLI version (do not use unpinned pnpm dlx with OVSX_PAT).
           set +e
-          out="$(pnpm dlx ovsx publish --pre-release --skip-duplicate -p "${OVSX_PAT}" \
+          out="$(pnpm dlx ovsx@1.4.0 publish --pre-release --skip-duplicate -p "${OVSX_PAT}" \
             "${VSIX}" 2>&1)"
           rc=$?
           set -e
@@ -287,7 +308,7 @@ jobs:
           if [[ "${rc}" -ne 0 ]]; then
             exit "${rc}"
           fi
-          if printf '%s\n' "${out}" | grep -qiE 'already exists|skip(ping)? duplicate|version .* exists'; then
+          if printf '%s\n' "${out}" | grep -qiE 'already exists|already published|skip(ping)? duplicate|version .* exists'; then
             echo "result=skipped_duplicate" >> "$GITHUB_OUTPUT"
           else
             echo "result=published" >> "$GITHUB_OUTPUT"
