@@ -46,6 +46,11 @@ jobs:
           compact=${compact%Z}
           pnpm pkg set "version=0.0.1-next.${compact}"
           echo "NIGHTLY_BUILT=${built}" >> "$GITHUB_ENV"
+          # build-plugin.sh takes the plugin manifest version from PLUGIN_VERSION.
+          # Stamping it keeps the plugin zip in step with the VSIX and gives
+          # Claude Code a new version to cache per nightly instead of reusing
+          # a cached 0.0.1 payload.
+          echo "PLUGIN_VERSION=0.0.1-next.${compact}" >> "$GITHUB_ENV"
 
       - name: Package
         run: pnpm run package
@@ -68,6 +73,19 @@ jobs:
           archive: false
           retention-days: 14
 
+      # `pnpm run package` already runs scripts/build-plugin.sh, so the agent
+      # plugin zip exists by now; it only needed publishing.
+      - name: Verify plugin package
+        run: node scripts/verify-plugin-package.mjs
+
+      - name: Upload plugin artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ansible-devtools-plugin.zip
+          path: dist/ansible-devtools-plugin.zip
+          archive: false
+          retention-days: 14
+
       - name: Publish rolling pre-release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,7 +99,14 @@ jobs:
             echo "- Built: ${NIGHTLY_BUILT}"
             echo
             echo "Install this file in VS Code; it is not published to the Marketplace."
-            echo "This asset is overwritten on each run so the download URL stays stable."
+            echo
+            echo "\`ansible-devtools-plugin.zip\` is the same commit built as an AI agent plugin"
+            echo "(14 skills, MCP server, language server) for Claude Code and other Open Plugin hosts:"
+            echo
+            echo "  claude plugin marketplace add ansible/vscode-ansible@next"
+            echo "  claude plugin install ansible-devtools"
+            echo
+            echo "Both assets are overwritten on each run so the download URLs stay stable."
             echo
             echo "https://github.com/${GITHUB_REPOSITORY}/commits/${sha}"
           } > "${notes}"
@@ -91,12 +116,13 @@ jobs:
               -f sha="${sha}" \
               -F force=true
             gh release upload nightly-next ansible-next.vsix --clobber
+            gh release upload nightly-next dist/ansible-devtools-plugin.zip --clobber
             gh release edit nightly-next \
               --prerelease \
               --latest=false \
               --notes-file "${notes}"
           else
-            gh release create nightly-next ansible-next.vsix \
+            gh release create nightly-next ansible-next.vsix dist/ansible-devtools-plugin.zip \
               --prerelease \
               --latest=false \
               --title "Nightly (next)" \

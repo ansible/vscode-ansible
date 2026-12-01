@@ -39,8 +39,8 @@ If you use **VS Code or Cursor with the Ansible extension**, you already have al
   </TabItem>
   <TabItem label="Claude Code">
     ```bash
-    # Add the marketplace source
-    claude plugin marketplace add ansible/vscode-ansible
+    # Add the marketplace source (`@next` until the catalog lands on main)
+    claude plugin marketplace add ansible/vscode-ansible@next
 
     # Install the plugin
     claude plugin install ansible-devtools
@@ -108,15 +108,16 @@ ansible-devtools/
 ├── .plugin/plugin.json          # Vendor-neutral manifest
 ├── .cursor-plugin/plugin.json   # Cursor-preferred manifest
 ├── .claude-plugin/plugin.json   # Claude Code-preferred manifest
-├── skills/                      # 13 SKILL.md files (Agent Skills spec)
+├── skills/                      # 14 SKILL.md files (Agent Skills spec)
 │   ├── build-task/SKILL.md
 │   ├── explain-plugin/SKILL.md
 │   └── ...
-├── .mcp.json                    # MCP server configuration
+├── mcp.json                     # MCP server config (Agent Plugins)
+├── .mcp.json                    # MCP server config (Claude Code)
 ├── .lsp.json                    # Language server configuration
 └── servers/
     ├── mcp-server.js            # Bundled MCP server (950KB)
     └── language-server.js       # Bundled language server (1.3MB)
 ```
 
-The host discovers skills at `skills/*/SKILL.md`, starts the MCP server from `.mcp.json`, and optionally starts the language server from `.lsp.json`. The `${PLUGIN_ROOT}` placeholder resolves to the plugin's install directory at runtime.
+The host discovers skills at `skills/*/SKILL.md` and starts the MCP server from `mcp.json` (`.mcp.json` for Claude Code), plus the language server from `.lsp.json`. The install-directory placeholder differs by host: Agent Plugins hosts expand `${PLUGIN_ROOT}`, while Claude Code expands `${CLAUDE_PLUGIN_ROOT}` and ignores `mcp.json` entirely.
