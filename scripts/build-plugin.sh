@@ -66,15 +66,22 @@ cat > "$PLUGIN_DIR/.plugin/plugin.json" <<EOF
 }
 EOF
 
-# Cursor and Claude Code get identical manifests
+# Every host gets the same manifest, in every location one looks for it.
+# The Agent Plugins standard puts plugin.json at the archive root; the
+# dot-directory copies are the host-preferred layouts. Without the root copy
+# a spec-conformant host finds no manifest at all.
+cp "$PLUGIN_DIR/.plugin/plugin.json" "$PLUGIN_DIR/plugin.json"
 cp "$PLUGIN_DIR/.plugin/plugin.json" "$PLUGIN_DIR/.cursor-plugin/plugin.json"
 cp "$PLUGIN_DIR/.plugin/plugin.json" "$PLUGIN_DIR/.claude-plugin/plugin.json"
 
 # Write the two MCP configurations. They are NOT interchangeable:
 #
-#   mcp.json    — Agent Plugins v1 portable config (Cursor and other Open Plugin
-#                 hosts). Uses the spec's ${PLUGIN_ROOT} placeholder and requires
-#                 $schema plus a `type` on every server.
+#   mcp.json    — Agent Plugins v1 manifest (Cursor and other Open Plugin
+#                 hosts). Keeps the standard's $schema and `type`, but uses
+#                 ${CURSOR_PLUGIN_ROOT}: Cursor is the host that reads this file
+#                 and it does not expand the standard's ${PLUGIN_ROOT} or
+#                 ${PLUGIN_DATA}. A host that only understands ${PLUGIN_ROOT}
+#                 needs that one token changed; none is verified yet.
 #   .mcp.json   — Claude Code's own config. Claude Code does not read mcp.json at
 #                 all, and expands ${CLAUDE_PLUGIN_ROOT}, not ${PLUGIN_ROOT}.
 #
@@ -87,9 +94,9 @@ cat > "$PLUGIN_DIR/mcp.json" <<EOF
     "ansible": {
       "type": "stdio",
       "command": "node",
-      "args": ["\${PLUGIN_ROOT}/servers/mcp-server.js"],
+      "args": ["\${CURSOR_PLUGIN_ROOT}/servers/mcp-server.js"],
       "env": {
-        "ANSIBLE_SKILL_SOURCES": "[{\"type\":\"local\",\"path\":\"\${PLUGIN_ROOT}/skills\"}]"
+        "ANSIBLE_SKILL_SOURCES": "[{\"type\":\"local\",\"path\":\"\${CURSOR_PLUGIN_ROOT}/skills\"}]"
       }
     }
   }
@@ -135,7 +142,8 @@ EOF
 cat > "$PLUGIN_DIR/README.md" <<EOF
 # Ansible DevTools Plugin
 
-AI agent plugin for Ansible development — works with Cursor, Claude Code, and any Open Plugin-compatible host.
+AI agent plugin for Ansible development. Claude Code is the supported install
+path; Cursor is packaged but not yet verified end to end.
 
 ## What's included
 
@@ -148,9 +156,11 @@ All servers are bundled as single-file Node.js scripts — no package install re
 ## Installation
 
 ### Cursor
-\`\`\`
-/add-plugin ansible-devtools
-\`\`\`
+
+Packaged but not verified end to end. The zip carries the root \`plugin.json\`
+and an \`mcp.json\` written for \`\${CURSOR_PLUGIN_ROOT}\`, which Cursor expands.
+For a local install, unzip or symlink this directory into
+\`~/.cursor/plugins/local/ansible-devtools/\` and reload the window.
 
 ### Claude Code
 \`\`\`bash

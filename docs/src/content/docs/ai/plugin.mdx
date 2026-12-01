@@ -5,7 +5,7 @@ description: Install the Ansible DevTools plugin in Claude Code, and what the pa
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-The **Ansible DevTools Plugin** packages the MCP server, language server, and 14 built-in skills into a single distributable unit. It installs from the marketplace catalog in **Claude Code**. The zip also carries the [Open Plugin](https://github.com/vercel-labs/open-plugin-spec) layout for other agent hosts, but not every host can load it as packaged — see [Host support](#host-support) before relying on one.
+The **Ansible DevTools Plugin** packages the MCP server, language server, and 14 built-in skills into a single distributable unit. It installs from the marketplace catalog in **Claude Code**. The zip also carries the [Agent Plugins](https://github.com/vercel-labs/open-plugin-spec) layout — `plugin.json` at the archive root, `mcp.json`, and `skills/` — for other agent hosts. Cursor's layout is packaged too, but has not been verified against a Cursor release; read [Host support](#host-support) before relying on one.
 
 ## What's included
 
@@ -34,10 +34,10 @@ Where the packaged zip works today, and where it does not:
 | Host | How to get it | Status |
 |------|---------------|--------|
 | **Claude Code** | `claude plugin marketplace add ansible/vscode-ansible@next`, then `claude plugin install ansible-devtools` | **Supported.** The skills load and the MCP server starts from the installed plugin directory. |
-| **Cursor** | Symlink a local build, or unzip the artifact into `~/.cursor/plugins/local/` | **Partial.** Cursor reads `mcp.json` but does not expand `${PLUGIN_ROOT}`, so the bundled MCP server does not start from the zip. Skills are unaffected. |
-| **Other Open Plugin hosts** (Codex and others) | — | **Not verified.** The zip keeps the vendor-neutral manifest at `.plugin/plugin.json`; a host that requires `plugin.json` at the archive root does not find it. |
+| **Cursor** | Symlink a local build, or unzip the artifact into `~/.cursor/plugins/local/` | **Packaged, not yet verified.** The zip carries a root `plugin.json`, the layout Cursor loads for a spec-conformant plugin, and an `mcp.json` written against `${CURSOR_PLUGIN_ROOT}`, which Cursor does expand. Untested against a Cursor release, and the marketplace listing is not published, so local install only. |
+| **Other Agent Plugins hosts** (Codex and others) | — | **Not verified.** The manifest sits at the archive root as the standard requires, but `mcp.json` uses `${CURSOR_PLUGIN_ROOT}` rather than the standard's `${PLUGIN_ROOT}`, because the standard token is not expanded by the one host we can name that reads the file. |
 
-The Cursor marketplace listing referred to below is not published yet. Until these gaps are closed, treat Claude Code as the supported install path and everything else as experimental.
+The Cursor marketplace listing referred to below is not published yet. Until Cursor is verified, treat Claude Code as the supported install path and everything else as experimental.
 
 ## Installation
 
@@ -117,6 +117,7 @@ The plugin follows the [Open Plugin Specification v1.0.0](https://github.com/ver
 
 ```
 ansible-devtools/
+├── plugin.json                  # Agent Plugins manifest (archive root)
 ├── .plugin/plugin.json          # Vendor-neutral manifest
 ├── .cursor-plugin/plugin.json   # Cursor-preferred manifest
 ├── .claude-plugin/plugin.json   # Claude Code-preferred manifest
@@ -132,4 +133,4 @@ ansible-devtools/
     └── language-server.js       # Bundled language server (1.3MB)
 ```
 
-The host discovers skills at `skills/*/SKILL.md` and starts the MCP server from `mcp.json` (`.mcp.json` for Claude Code), plus the language server from `.lsp.json`. The install-directory placeholder differs by host: Claude Code expands `${CLAUDE_PLUGIN_ROOT}` and ignores `mcp.json` entirely, while the portable `mcp.json` uses `${PLUGIN_ROOT}`, which a host must expand for the bundled server to start. Note that both manifests sit in dot-directories rather than at the archive root, which is the layout Claude Code expects and other hosts may not.
+The host discovers skills at `skills/*/SKILL.md` and starts the MCP server from `mcp.json` (`.mcp.json` for Claude Code), plus the language server from `.lsp.json`. The install-directory placeholder differs by host: Claude Code expands `${CLAUDE_PLUGIN_ROOT}` and ignores `mcp.json` entirely; Cursor expands `${CURSOR_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_ROOT}` but not the standard's `${PLUGIN_ROOT}` or `${PLUGIN_DATA}`, so `mcp.json` is written for Cursor's token. The manifest is at the archive root as the standard requires, with identical copies in `.claude-plugin/`, `.cursor-plugin/` and `.plugin/` for hosts that prefer their own layout.

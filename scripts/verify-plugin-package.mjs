@@ -4,8 +4,11 @@
  *
  * This guards contracts that the JSON schemas do not enforce:
  *   - the two MCP configs are not interchangeable (Claude Code reads .mcp.json
- *     and expands ${CLAUDE_PLUGIN_ROOT}; Agent Plugins hosts read mcp.json and
- *     expand ${PLUGIN_ROOT}),
+ *     and expands ${CLAUDE_PLUGIN_ROOT}; Cursor reads mcp.json and expands
+ *     ${CURSOR_PLUGIN_ROOT} -- it does not expand the standard's ${PLUGIN_ROOT}),
+ *   - the archive-root plugin.json exists, since the Agent Plugins standard puts
+ *     the manifest there and a host that only reads the standard finds nothing
+ *     without it,
  *   - every host manifest names the same plugin,
  *   - every skill directory carries a SKILL.md,
  *   - the skills in the package are exactly the skills in skills/ at the repo
@@ -46,7 +49,7 @@ const claudeManifest = readJson('.claude-plugin/plugin.json');
 if (claudeManifest && claudeManifest.name !== EXPECTED_NAME) {
     fail(`.claude-plugin/plugin.json name is ${JSON.stringify(claudeManifest.name)}, expected ${EXPECTED_NAME}`);
 }
-for (const host of ['.plugin/plugin.json', '.cursor-plugin/plugin.json']) {
+for (const host of ['plugin.json', '.plugin/plugin.json', '.cursor-plugin/plugin.json']) {
     const manifest = readJson(host);
     if (manifest && claudeManifest && JSON.stringify(manifest) !== JSON.stringify(claudeManifest)) {
         fail(`${host} differs from .claude-plugin/plugin.json`);
@@ -80,10 +83,13 @@ if (portableMcp) {
     }
     const raw = JSON.stringify(portableMcp);
     if (raw.includes('${CLAUDE_PLUGIN_ROOT}')) {
-        fail('mcp.json uses ${CLAUDE_PLUGIN_ROOT}; the portable placeholder is ${PLUGIN_ROOT}');
+        fail('mcp.json uses ${CLAUDE_PLUGIN_ROOT}; the Cursor placeholder is ${CURSOR_PLUGIN_ROOT}');
     }
-    if (!raw.includes('${PLUGIN_ROOT}')) {
-        fail('mcp.json does not reference ${PLUGIN_ROOT}');
+    if (raw.includes('${PLUGIN_ROOT}')) {
+        fail('mcp.json uses ${PLUGIN_ROOT}; Cursor does not expand it, so the server cannot start');
+    }
+    if (!raw.includes('${CURSOR_PLUGIN_ROOT}')) {
+        fail('mcp.json does not reference ${CURSOR_PLUGIN_ROOT}');
     }
 }
 
