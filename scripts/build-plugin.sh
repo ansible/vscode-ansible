@@ -70,11 +70,22 @@ EOF
 cp "$PLUGIN_DIR/.plugin/plugin.json" "$PLUGIN_DIR/.cursor-plugin/plugin.json"
 cp "$PLUGIN_DIR/.plugin/plugin.json" "$PLUGIN_DIR/.claude-plugin/plugin.json"
 
-# Write .mcp.json — points to bundled server, no package install needed
-cat > "$PLUGIN_DIR/.mcp.json" <<EOF
+# Write the two MCP configurations. They are NOT interchangeable:
+#
+#   mcp.json    — Agent Plugins v1 portable config (Cursor and other Open Plugin
+#                 hosts). Uses the spec's ${PLUGIN_ROOT} placeholder and requires
+#                 $schema plus a `type` on every server.
+#   .mcp.json   — Claude Code's own config. Claude Code does not read mcp.json at
+#                 all, and expands ${CLAUDE_PLUGIN_ROOT}, not ${PLUGIN_ROOT}.
+#
+# Writing one file and copying it to the other name leaves one host with a server
+# that cannot start, which is what happened before this split.
+cat > "$PLUGIN_DIR/mcp.json" <<EOF
 {
+  "\$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
     "ansible": {
+      "type": "stdio",
       "command": "node",
       "args": ["\${PLUGIN_ROOT}/servers/mcp-server.js"],
       "env": {
@@ -85,15 +96,27 @@ cat > "$PLUGIN_DIR/.mcp.json" <<EOF
 }
 EOF
 
-# Cursor expects mcp.json (no dot prefix)
-cp "$PLUGIN_DIR/.mcp.json" "$PLUGIN_DIR/mcp.json"
+cat > "$PLUGIN_DIR/.mcp.json" <<EOF
+{
+  "mcpServers": {
+    "ansible": {
+      "command": "node",
+      "args": ["\${CLAUDE_PLUGIN_ROOT}/servers/mcp-server.js"],
+      "env": {
+        "ANSIBLE_SKILL_SOURCES": "[{\"type\":\"local\",\"path\":\"\${CLAUDE_PLUGIN_ROOT}/skills\"}]"
+      }
+    }
+  }
+}
+EOF
 
-# Write .lsp.json — Ansible YAML language server (completion, hover, diagnostics)
+# Write .lsp.json — Ansible YAML language server (completion, hover, diagnostics).
+# LSP is not an Agent Plugins v1 component type; this file is consumed by Claude Code.
 cat > "$PLUGIN_DIR/.lsp.json" <<EOF
 {
   "ansible-language-server": {
     "command": "node",
-    "args": ["\${PLUGIN_ROOT}/servers/language-server.js", "--stdio"],
+    "args": ["\${CLAUDE_PLUGIN_ROOT}/servers/language-server.js", "--stdio"],
     "extensionToLanguage": {
       ".yml": "yaml",
       ".yaml": "yaml"
@@ -116,7 +139,7 @@ AI agent plugin for Ansible development — works with Cursor, Claude Code, and 
 
 ## What's included
 
-- **13 skills** for guided Ansible workflows (task building, playbook analysis, collection discovery, etc.)
+- **14 skills** for guided Ansible workflows (task building, playbook analysis, collection discovery, etc.)
 - **MCP server** with 25+ tools for plugin search, documentation, task generation, scaffolding, and execution environment management
 - **Language server** providing YAML completion, hover documentation, and diagnostics for Ansible files
 
