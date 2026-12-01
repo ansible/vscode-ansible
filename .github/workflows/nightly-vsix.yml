@@ -112,11 +112,21 @@ jobs:
           } > "${notes}"
 
           if gh release view nightly-next >/dev/null 2>&1; then
-            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly-next" \
-              -f sha="${sha}" \
-              -F force=true
+            # Assets first: the download URLs resolve by release tag, not by the
+            # commit the tag points at, so publishing must not depend on the tag
+            # move below succeeding.
             gh release upload nightly-next ansible-next.vsix --clobber
             gh release upload nightly-next dist/ansible-devtools-plugin.zip --clobber
+            # The `tags` ruleset (14057581) blocks `update` on tags matching
+            # vX.Y.Z|nightly-next and does not exempt GITHUB_TOKEN, so moving the
+            # tag can be refused (HTTP 422 "Cannot update this protected ref",
+            # seen on run 46588299841). That is not a publish failure: warn and
+            # keep going, and let the notes carry the commit that was built.
+            if ! gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly-next" \
+              -f sha="${sha}" \
+              -F force=true; then
+              echo "::warning::could not move the nightly-next tag to ${sha}; assets were still published"
+            fi
             gh release edit nightly-next \
               --prerelease \
               --latest=false \
