@@ -25,7 +25,6 @@ const config: KnipConfig = {
     "@biomejs/biome",
     "@types/vscode",
     "@typescript-eslint/eslint-plugin",
-    "@vscode/vsce",
     "@wdio/local-runner", // referenced by string in wdio.conf.ts `runner: "local"`
     "cspell-cli",
     "cypress-multi-reporters",
@@ -34,7 +33,6 @@ const config: KnipConfig = {
     "markdownlint-cli2",
     "mocha-multi-reporters",
     "mocha-junit-reporter",
-    "ovsx",
     "pnpm",
     "ts-node", // used by wdio autoCompileOpts, not directly imported
     // The following genuine runtime deps are only added in --production mode
