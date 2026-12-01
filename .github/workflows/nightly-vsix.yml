@@ -10,8 +10,20 @@ on:
   workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: true
+  # A called workflow inherits the caller's name in `${{ github.workflow }}`, so
+  # on the scheduled path this group resolved to "Nightly VSIX cron" while a
+  # manual dispatch of this file resolved to "Nightly VSIX" -- different
+  # groups, so both could publish to the same release and tag at once. A
+  # literal name serialises every path.
+  #
+  # It must NOT be `nightly-vsix`: that is the group the caller on `main`
+  # (`.github/workflows/nightly-vsix-cron.yml`) already holds, and sharing a
+  # group with a caller cancels the caller mid-publish.
+  group: nightly-vsix-publish
+  # Never cancel a publish in flight. Each run uploads two assets and then
+  # moves a tag; cancelling it midway leaves the release carrying one asset
+  # from this run and one from the previous run.
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -117,11 +129,13 @@ jobs:
             # move below succeeding.
             gh release upload nightly-next ansible-next.vsix --clobber
             gh release upload nightly-next dist/ansible-devtools-plugin.zip --clobber
-            # The `tags` ruleset (14057581) blocks `update` on tags matching
-            # vX.Y.Z|nightly-next and does not exempt GITHUB_TOKEN, so moving the
-            # tag can be refused (HTTP 422 "Cannot update this protected ref",
-            # seen on run 46588299841). That is not a publish failure: warn and
-            # keep going, and let the notes carry the commit that was built.
+            # Best effort. Tag protection no longer blocks `update` on
+            # `nightly-next` (the tag rulesets were split so the rolling tag may
+            # move while release tags stay immutable), but a refused move must
+            # not take publishing down with it -- run 46588299841 failed exactly
+            # that way with HTTP 422 "Cannot update this protected ref", after
+            # which nothing was uploaded. The assets are already published
+            # above, so warn and keep going; the notes carry the built commit.
             if ! gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly-next" \
               -f sha="${sha}" \
               -F force=true; then
