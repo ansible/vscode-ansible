@@ -33,6 +33,8 @@ const config: KnipConfig = {
     "markdownlint-cli2",
     "mocha-multi-reporters",
     "mocha-junit-reporter",
+    // Used via `npm exec -- ovsx` in tools/helper.mts (tools/ not in knip project globs)
+    "ovsx",
     "pnpm",
     "ts-node", // used by wdio autoCompileOpts, not directly imported
     // The following genuine runtime deps are only added in --production mode
