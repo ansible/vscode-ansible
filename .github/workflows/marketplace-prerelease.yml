@@ -63,13 +63,30 @@ jobs:
           INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
         run: |
           set -euo pipefail
+          sha="${INPUT_SHA}"
+          sha="${sha#"${sha%%[![:space:]]*}"}"
+          sha="${sha%"${sha##*[![:space:]]}"}"
+
+          if [[ "${INPUT_DRY_RUN}" != "true" && -z "${sha}" ]]; then
+            echo "::error::sha is required when dry_run=false (full 40-char smoke-tested commit)."
+            exit 1
+          fi
+
           gh workflow run ci.yaml --repo ansible/vscode-ansible --ref main \
             -f marketplace_prerelease=true \
             -f version="${INPUT_VERSION}" \
-            -f sha="${INPUT_SHA}" \
+            -f sha="${sha}" \
             -f dry_run="${INPUT_DRY_RUN}" \
             -f publish_marketplace="${INPUT_PUBLISH_MARKETPLACE}" \
             -f publish_openvsx="${INPUT_PUBLISH_OPENVSX}"
+
+          if [[ -n "${sha}" ]]; then
+            sha_display="${sha}"
+          elif [[ "${INPUT_DRY_RUN}" == "true" ]]; then
+            sha_display="tip of next"
+          else
+            sha_display="missing — required for publish"
+          fi
 
           {
             echo "## Dispatched Marketplace pre-release to ci.yaml"
@@ -77,7 +94,7 @@ jobs:
             echo "Trusted Publishing runs under \`.github/workflows/ci.yaml\` (Marketplace OIDC + Open VSX)."
             echo
             echo "- version: \`${INPUT_VERSION}\`"
-            echo "- sha: \`${INPUT_SHA:-tip of next}\`"
+            echo "- sha: \`${sha_display}\`"
             echo "- dry_run: \`${INPUT_DRY_RUN}\`"
             echo "- Marketplace: \`${INPUT_PUBLISH_MARKETPLACE}\`"
             echo "- Open VSX: \`${INPUT_PUBLISH_OPENVSX}\`"
