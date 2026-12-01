@@ -1,4 +1,4 @@
-# cspell:ignore openvsx OPENVSX
+# cspell:ignore openvsx OPENVSX oidc
 # Publish a Marketplace / Open VSX *pre-release* of redhat.ansible from `next`.
 #
 # Versioning (Ansible CalVer):
@@ -7,11 +7,21 @@
 #     stays above December (and other month) stables, e.g. 26.13.0
 #   - channel is vsce/ovsx --pre-release (not even/odd minors)
 #
+# Auth (Trusted Publishing, same model as main's ci.yaml publish):
+#   - VS Marketplace: vsce publish --oidc
+#   - Open VSX: ovsx publish --trusted-publishing
+#   - publish job needs id-token: write; no VSCE_PAT / OVSX_PAT
+#   - Registries must trust workflow file marketplace-prerelease.yml
+#     (and environment `release` if the policy pins it). Open VSX allows one
+#     trusted publisher per extension — coordinate with ci.yaml if needed.
+#   - Publish CLIs are pinned here (@vscode/vsce@4.1.1 / ovsx@1.4.0) so next's
+#     older lockfile vsce still packages, while publish uses OIDC-capable tools.
+#
 # Important (GitHub Actions):
 #   workflow_dispatch only appears in the Actions UI when this file exists on
-#   the *default* branch (`main`). After merging to `next`, land the same
-#   workflow on `main` (follow-up PR). The workflow always builds from `next`
-#   (or a pin SHA on that line), never from whatever branch you are editing.
+#   the *default* branch (`main`). Keep this file byte-identical on `next`.
+#   The workflow always builds from `next` (or a pin SHA on that line), never
+#   from whatever branch you are editing.
 #
 # Manual: Actions → Marketplace pre-release
 #   1) dry_run=true, sha empty → packages tip of next; note the commit in the summary
@@ -230,23 +240,12 @@ jobs:
     environment: release
     permissions:
       contents: read
+      id-token: write # Trusted Publishing (vsce --oidc / ovsx --trusted-publishing)
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: ansible/vscode-ansible
-          ref: ${{ needs.package.outputs.sha }}
-          persist-credentials: false
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-
       - name: Use Node.js 24
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          node-version: 24
 
       # VSIX is a ZIP; without skip-decompress, download-artifact extracts it and test -f fails.
       - name: Download VSIX artifact
@@ -256,22 +255,18 @@ jobs:
           path: .
           skip-decompress: true
 
-      # next lockfile uses @vscode/vsce without --oidc; publish via PAT.
+      # Pin OIDC-capable CLIs (main uses @vscode/vsce ^4.1). Do not use next's
+      # lockfile vsce here — 3.x has no --oidc.
       - name: Publish to VS Code Marketplace
         id: marketplace
         if: ${{ inputs.publish_marketplace == true }}
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
           VSIX: ${{ needs.package.outputs.vsix }}
         run: |
           set -euo pipefail
           test -f "${VSIX}"
-          if [[ -z "${VSCE_PAT:-}" ]]; then
-            echo "::error::VSCE_PAT secret is required to publish."
-            exit 1
-          fi
           set +e
-          out="$(pnpm exec vsce publish --pre-release --skip-duplicate -p "${VSCE_PAT}" \
+          out="$(npx --yes @vscode/vsce@4.1.1 publish --oidc --pre-release --skip-duplicate \
             --packagePath "${VSIX}" 2>&1)"
           rc=$?
           set -e
@@ -289,18 +284,12 @@ jobs:
         id: openvsx
         if: ${{ inputs.publish_openvsx == true }}
         env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
           VSIX: ${{ needs.package.outputs.vsix }}
         run: |
           set -euo pipefail
           test -f "${VSIX}"
-          if [[ -z "${OVSX_PAT:-}" ]]; then
-            echo "::error::OVSX_PAT secret is required to publish to Open VSX."
-            exit 1
-          fi
-          # next has no ovsx lockentry; pin an explicit CLI version (do not use unpinned pnpm dlx with OVSX_PAT).
           set +e
-          out="$(pnpm dlx ovsx@1.4.0 publish --pre-release --skip-duplicate -p "${OVSX_PAT}" \
+          out="$(npx --yes ovsx@1.4.0 publish --trusted-publishing --pre-release --skip-duplicate \
             "${VSIX}" 2>&1)"
           rc=$?
           set -e
@@ -329,6 +318,7 @@ jobs:
             echo "- Extension: \`redhat.ansible\`"
             echo "- Version: \`${PUB_VERSION}\` (Marketplace pre-release)"
             echo "- Attempted commit: \`${PUB_SHA}\`"
+            echo "- Auth: Trusted Publishing (\`vsce --oidc\` / \`ovsx --trusted-publishing\`)"
             if [[ "${INPUT_PUBLISH_MARKETPLACE}" == "true" ]]; then
               echo "- Marketplace: \`${MARKETPLACE_RESULT:-unknown}\`"
             else
