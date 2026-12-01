@@ -268,7 +268,7 @@ jobs:
           set -euo pipefail
           test -f "${VSIX}"
           set +e
-          out="$(npx --yes @vscode/vsce@4.1.1 publish --oidc --pre-release --skip-duplicate \
+          out="$(npx --yes --ignore-scripts @vscode/vsce@4.1.1 publish --oidc --pre-release --skip-duplicate \
             --packagePath "${VSIX}" 2>&1)"
           rc=$?
           set -e
@@ -298,7 +298,7 @@ jobs:
             exit 1
           fi
           set +e
-          out="$(npx --yes ovsx@1.4.0 publish --pre-release --skip-duplicate -p "${OVSX_PAT}" \
+          out="$(npx --yes --ignore-scripts ovsx@1.4.0 publish --pre-release --skip-duplicate -p "${OVSX_PAT}" \
             "${VSIX}" 2>&1)"
           rc=$?
           set -e
