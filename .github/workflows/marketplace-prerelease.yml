@@ -88,6 +88,14 @@ jobs:
             sha_display="missing — required for publish"
           fi
 
+          ci_run_url=""
+          for _ in 1 2 3 4 5 6; do
+            sleep 2
+            ci_run_url="$(gh run list --repo ansible/vscode-ansible --workflow ci.yaml \
+              --event workflow_dispatch --limit 1 --json url --jq '.[0].url // empty')"
+            [[ -n "${ci_run_url}" ]] && break
+          done
+
           {
             echo "## Dispatched Marketplace pre-release to ci.yaml"
             echo
@@ -98,6 +106,9 @@ jobs:
             echo "- dry_run: \`${INPUT_DRY_RUN}\`"
             echo "- Marketplace: \`${INPUT_PUBLISH_MARKETPLACE}\`"
             echo "- Open VSX: \`${INPUT_PUBLISH_OPENVSX}\`"
-            echo
-            echo "Open the new **ci** workflow run for package/publish logs."
+            if [[ -n "${ci_run_url}" ]]; then
+              echo "- ci run: ${ci_run_url}"
+            else
+              echo "- ci run: open the newest **ci** workflow_dispatch run for package/publish logs"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
