@@ -7,15 +7,21 @@
  *     and expands ${CLAUDE_PLUGIN_ROOT}; Agent Plugins hosts read mcp.json and
  *     expand ${PLUGIN_ROOT}),
  *   - every host manifest names the same plugin,
- *   - every skill directory carries a SKILL.md.
+ *   - every skill directory carries a SKILL.md,
+ *   - the skills in the package are exactly the skills in skills/ at the repo
+ *     root, so a skill that silently drops out of the zip is caught.
  *
  * Usage: node scripts/verify-plugin-package.mjs [pluginDir]
  * Exit code 1 on any failure, with every failure reported at once.
  */
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PLUGIN_DIR = resolve(process.argv[2] ?? 'dist/plugin');
+// The build copies skills/ from the repo root, so that directory is the
+// inventory the package is checked against.
+const SKILLS_SOURCE = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'skills');
 const failures = [];
 const fail = (msg) => failures.push(msg);
 
@@ -94,21 +100,43 @@ if (lsp) {
 }
 
 // --- skills and bundled servers -------------------------------------------
+const skillDirs = (dir) =>
+    existsSync(dir)
+        ? readdirSync(dir)
+              .filter((entry) => statSync(join(dir, entry)).isDirectory())
+              .sort()
+        : undefined;
+
 const skillsDir = join(PLUGIN_DIR, 'skills');
 let skillCount = 0;
-if (!existsSync(skillsDir)) {
+const sourceSkills = skillDirs(SKILLS_SOURCE);
+const packagedSkills = skillDirs(skillsDir);
+
+if (sourceSkills === undefined) {
+    fail(`missing the source skill inventory at ${SKILLS_SOURCE}`);
+} else if (packagedSkills === undefined) {
     fail('missing skills/');
 } else {
-    for (const entry of readdirSync(skillsDir)) {
-        const dir = join(skillsDir, entry);
-        if (!statSync(dir).isDirectory()) continue;
-        if (!existsSync(join(dir, 'SKILL.md'))) {
+    for (const entry of packagedSkills) {
+        if (!existsSync(join(skillsDir, entry, 'SKILL.md'))) {
             fail(`skills/${entry} has no SKILL.md`);
             continue;
         }
         skillCount += 1;
     }
     if (skillCount === 0) fail('skills/ contains no skills');
+    // A count alone passes when one skill is dropped and another added, or when
+    // a single skill is lost from a package that still has others.
+    for (const entry of sourceSkills) {
+        if (!packagedSkills.includes(entry)) {
+            fail(`skills/${entry} exists in skills/ but is missing from the package`);
+        }
+    }
+    for (const entry of packagedSkills) {
+        if (!sourceSkills.includes(entry)) {
+            fail(`skills/${entry} is in the package but not in skills/`);
+        }
+    }
 }
 
 for (const server of ['servers/mcp-server.js', 'servers/language-server.js']) {

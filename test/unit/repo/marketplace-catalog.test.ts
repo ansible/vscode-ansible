@@ -52,13 +52,16 @@ describe('claude code marketplace catalog', () => {
 });
 
 describe('documented install command', () => {
-    const docs = [
+    // build-plugin.sh writes the README shipped inside the zip, so its command
+    // reaches users just as the docs page does.
+    const sources = [
         'docs/src/content/docs/ai/plugin.mdx',
         'docs/src/content/docs/ai/connecting-agents.mdx',
+        'scripts/build-plugin.sh',
     ];
 
-    it.each(docs)('%s points at a ref that carries the catalog', (doc) => {
-        const body = read(doc);
+    it.each(sources)('%s points at a ref that carries the catalog', (source) => {
+        const body = read(source);
         const command = 'claude plugin marketplace add ansible/vscode-ansible@next';
         expect(body).toContain(command);
         expect(body).not.toMatch(/claude plugin marketplace add ansible\/vscode-ansible\s*$/m);

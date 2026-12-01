@@ -154,7 +154,7 @@ All servers are bundled as single-file Node.js scripts — no package install re
 
 ### Claude Code
 \`\`\`bash
-claude plugin marketplace add ansible/vscode-ansible
+claude plugin marketplace add ansible/vscode-ansible@next
 claude plugin install ansible-devtools
 
 # Or for testing (session-only):

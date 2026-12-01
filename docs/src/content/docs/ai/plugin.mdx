@@ -1,11 +1,11 @@
 ---
 title: Ansible DevTools Plugin
-description: Install the Ansible DevTools plugin for Cursor, Claude Code, Codex, and other Open Plugin-compatible AI agent hosts.
+description: Install the Ansible DevTools plugin in Claude Code, and what the packaged zip contains for other AI agent hosts.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-The **Ansible DevTools Plugin** packages the MCP server, language server, and 13 built-in skills into a single distributable unit that any [Open Plugin](https://github.com/vercel-labs/open-plugin-spec)-compatible host can install.
+The **Ansible DevTools Plugin** packages the MCP server, language server, and 14 built-in skills into a single distributable unit. It installs from the marketplace catalog in **Claude Code**. The zip also carries the [Open Plugin](https://github.com/vercel-labs/open-plugin-spec) layout for other agent hosts, but not every host can load it as packaged — see [Host support](#host-support) before relying on one.
 
 ## What's included
 
@@ -13,7 +13,7 @@ The **Ansible DevTools Plugin** packages the MCP server, language server, and 13
 |-----------|-------------|
 | **MCP server** | 25+ tools for plugin search, documentation, task generation, scaffolding, and execution environment management |
 | **Language server** | YAML completion, hover documentation, and diagnostics for Ansible files |
-| **13 skills** | Guided workflows for task building, playbook analysis, collection discovery, and more |
+| **14 skills** | Guided workflows for task building, playbook analysis, collection discovery, and more |
 
 All servers are bundled as single-file Node.js scripts with zero runtime dependencies beyond Node.js 20+.
 
@@ -24,8 +24,20 @@ If you use **VS Code or Cursor with the Ansible extension**, you already have al
 | Scenario | Use |
 |----------|-----|
 | Full IDE with tree views, webviews, linting | Install the VS Code extension |
-| Agent-only (Cursor without extension, Claude Code, Codex) | Install the plugin |
+| Agent-only in Claude Code | Install the plugin |
 | Terminal agent (Neovim, Windsurf, Zed) | Download standalone servers or use `npx skills add` |
+
+## Host support
+
+Where the packaged zip works today, and where it does not:
+
+| Host | How to get it | Status |
+|------|---------------|--------|
+| **Claude Code** | `claude plugin marketplace add ansible/vscode-ansible@next`, then `claude plugin install ansible-devtools` | **Supported.** The skills load and the MCP server starts from the installed plugin directory. |
+| **Cursor** | Symlink a local build, or unzip the artifact into `~/.cursor/plugins/local/` | **Partial.** Cursor reads `mcp.json` but does not expand `${PLUGIN_ROOT}`, so the bundled MCP server does not start from the zip. Skills are unaffected. |
+| **Other Open Plugin hosts** (Codex and others) | — | **Not verified.** The zip keeps the vendor-neutral manifest at `.plugin/plugin.json`; a host that requires `plugin.json` at the archive root does not find it. |
+
+The Cursor marketplace listing referred to below is not published yet. Until these gaps are closed, treat Claude Code as the supported install path and everything else as experimental.
 
 ## Installation
 
@@ -35,7 +47,7 @@ If you use **VS Code or Cursor with the Ansible extension**, you already have al
     /add-plugin ansible-devtools
     ```
 
-    Or browse [cursor.com/marketplace](https://cursor.com/marketplace) and search for "ansible".
+    The Cursor marketplace listing is not published yet. For a local install, use the **Local testing** tab in [Installation](#installation), and read the MCP caveat in [Host support](#host-support) first.
   </TabItem>
   <TabItem label="Claude Code">
     ```bash
@@ -54,7 +66,7 @@ If you use **VS Code or Cursor with the Ansible extension**, you already have al
   </TabItem>
   <TabItem label="Codex">
     ```bash
-    # Register the marketplace
+    # Register the marketplace (unverified — see Host support)
     codex plugins marketplace add ansible/vscode-ansible
 
     # Install via TUI
@@ -120,4 +132,4 @@ ansible-devtools/
     └── language-server.js       # Bundled language server (1.3MB)
 ```
 
-The host discovers skills at `skills/*/SKILL.md` and starts the MCP server from `mcp.json` (`.mcp.json` for Claude Code), plus the language server from `.lsp.json`. The install-directory placeholder differs by host: Agent Plugins hosts expand `${PLUGIN_ROOT}`, while Claude Code expands `${CLAUDE_PLUGIN_ROOT}` and ignores `mcp.json` entirely.
+The host discovers skills at `skills/*/SKILL.md` and starts the MCP server from `mcp.json` (`.mcp.json` for Claude Code), plus the language server from `.lsp.json`. The install-directory placeholder differs by host: Claude Code expands `${CLAUDE_PLUGIN_ROOT}` and ignores `mcp.json` entirely, while the portable `mcp.json` uses `${PLUGIN_ROOT}`, which a host must expand for the bundled server to start. Note that both manifests sit in dot-directories rather than at the archive root, which is the layout Claude Code expects and other hosts may not.
