@@ -1,4 +1,4 @@
-# cspell:ignore oidc mxschmitt userns cgroupfs dorny xlarge
+# cspell:ignore oidc openvsx OPENVSX mxschmitt userns cgroupfs dorny xlarge
 name: ci
 
 # Controls when the action will run. Triggers the workflow on push or pull request
@@ -58,8 +58,10 @@ on:
         default: true
 
 # MPR publish must not be cancelled by unrelated ci pushes on main.
+# Use ci-mpr-* groups (not marketplace-prerelease-*) so a legacy next-branch
+# marketplace-prerelease.yml publish cannot replace a pending ci.yaml MPR run.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease && format('marketplace-prerelease-{0}', inputs.dry_run && 'dry-run' || 'publish') || format('{0}-{1}-{2}', github.workflow, github.event.ref, github.event.pull_request.number || github.sha) }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease && format('ci-mpr-{0}', inputs.dry_run && 'dry-run' || 'publish') || format('{0}-{1}-{2}', github.workflow, github.event.ref, github.event.pull_request.number || github.sha) }}
   cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease) }}
 
 env:
@@ -1104,6 +1106,7 @@ jobs:
           node-version: 24
 
       - name: Download VSIX artifact
+        id: download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.mpr-package.outputs.vsix }}
@@ -1133,9 +1136,14 @@ jobs:
             echo "result=published" >> "$GITHUB_OUTPUT"
           fi
 
+      # Do not use implicit success() — still attempt Open VSX if Marketplace failed.
       - name: Publish to Open VSX
         id: openvsx
-        if: ${{ inputs.publish_openvsx == true }}
+        if: >-
+          always() &&
+          !cancelled() &&
+          inputs.publish_openvsx == true &&
+          steps.download.outcome == 'success'
         env:
           VSIX: ${{ needs.mpr-package.outputs.vsix }}
         run: |
@@ -1157,14 +1165,29 @@ jobs:
           fi
 
       - name: Summary
+        if: ${{ always() && !cancelled() }}
         env:
           PUB_VERSION: ${{ needs.mpr-package.outputs.version }}
           PUB_SHA: ${{ needs.mpr-package.outputs.sha }}
           INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
           INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
+          MARKETPLACE_OUTCOME: ${{ steps.marketplace.outcome }}
+          OPENVSX_OUTCOME: ${{ steps.openvsx.outcome }}
           MARKETPLACE_RESULT: ${{ steps.marketplace.outputs.result }}
           OPENVSX_RESULT: ${{ steps.openvsx.outputs.result }}
         run: |
+          status_line() {
+            local requested="$1" outcome="$2" result="$3"
+            if [[ "${requested}" != "true" ]]; then
+              echo "not requested"
+            elif [[ "${outcome}" == "success" ]]; then
+              echo "${result:-published}"
+            elif [[ "${outcome}" == "skipped" ]]; then
+              echo "not attempted"
+            else
+              echo "failed"
+            fi
+          }
           {
             echo "## Marketplace pre-release publish (ci.yaml Trusted Publishing)"
             echo
@@ -1172,16 +1195,8 @@ jobs:
             echo "- Version: \`${PUB_VERSION}\` (pre-release)"
             echo "- Attempted commit: \`${PUB_SHA}\`"
             echo "- Auth: \`vsce --oidc\` / \`ovsx --trusted-publishing\` (workflow_ref=ci.yaml)"
-            if [[ "${INPUT_PUBLISH_MARKETPLACE}" == "true" ]]; then
-              echo "- Marketplace: \`${MARKETPLACE_RESULT:-unknown}\`"
-            else
-              echo "- Marketplace: \`not requested\`"
-            fi
-            if [[ "${INPUT_PUBLISH_OPENVSX}" == "true" ]]; then
-              echo "- Open VSX: \`${OPENVSX_RESULT:-unknown}\`"
-            else
-              echo "- Open VSX: \`not requested\`"
-            fi
+            echo "- Marketplace: \`$(status_line "${INPUT_PUBLISH_MARKETPLACE}" "${MARKETPLACE_OUTCOME}" "${MARKETPLACE_RESULT}")\`"
+            echo "- Open VSX: \`$(status_line "${INPUT_PUBLISH_OPENVSX}" "${OPENVSX_OUTCOME}" "${OPENVSX_RESULT}")\`"
             echo
             echo "Users: Extensions → Ansible → **Switch to Pre-Release Version**."
           } >> "$GITHUB_STEP_SUMMARY"
