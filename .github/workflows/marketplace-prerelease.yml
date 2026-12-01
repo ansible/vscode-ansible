@@ -7,15 +7,17 @@
 #     stays above December (and other month) stables, e.g. 26.13.0
 #   - channel is vsce/ovsx --pre-release (not even/odd minors)
 #
-# Auth (Trusted Publishing, same model as main's ci.yaml publish):
-#   - VS Marketplace: vsce publish --oidc
-#   - Open VSX: ovsx publish --trusted-publishing
-#   - publish job needs id-token: write; no VSCE_PAT / OVSX_PAT
-#   - Registries must trust workflow file marketplace-prerelease.yml
-#     (and environment `release` if the policy pins it). Open VSX allows one
-#     trusted publisher per extension — coordinate with ci.yaml if needed.
-#   - Publish CLIs are pinned here (@vscode/vsce@4.1.1 / ovsx@1.4.0) so next's
-#     older lockfile vsce still packages, while publish uses OIDC-capable tools.
+# Auth:
+#   - VS Marketplace: Trusted Publishing via vsce publish --oidc
+#     (add a Marketplace policy for this workflow + environment `release`;
+#     Marketplace allows multiple policies, so ci.yaml stays fine).
+#   - Open VSX: OVSX_PAT only. Open VSX allows one trusted publisher per
+#     extension; that slot stays on ci.yaml (#3300). Do not use
+#     --trusted-publishing here or stable Open VSX publishes break.
+#   - publish job needs id-token: write for Marketplace OIDC.
+#   - Publish CLIs are pinned (@vscode/vsce@4.1.1 / ovsx@1.4.0) so next's
+#     older lockfile vsce can still package while Marketplace publish uses
+#     an OIDC-capable vsce.
 #
 # Important (GitHub Actions):
 #   workflow_dispatch only appears in the Actions UI when this file exists on
@@ -240,7 +242,7 @@ jobs:
     environment: release
     permissions:
       contents: read
-      id-token: write # Trusted Publishing (vsce --oidc / ovsx --trusted-publishing)
+      id-token: write # Marketplace Trusted Publishing (vsce --oidc)
     steps:
       - name: Use Node.js 24
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -255,7 +257,7 @@ jobs:
           path: .
           skip-decompress: true
 
-      # Pin OIDC-capable CLIs (main uses @vscode/vsce ^4.1). Do not use next's
+      # Pin OIDC-capable vsce (main uses @vscode/vsce ^4.1). Do not use next's
       # lockfile vsce here — 3.x has no --oidc.
       - name: Publish to VS Code Marketplace
         id: marketplace
@@ -280,16 +282,23 @@ jobs:
             echo "result=published" >> "$GITHUB_OUTPUT"
           fi
 
+      # Open VSX Trusted Publishing is reserved for ci.yaml (one registration per
+      # extension). Pre-release keeps OVSX_PAT so stable Open VSX publishes stay intact.
       - name: Publish to Open VSX
         id: openvsx
         if: ${{ inputs.publish_openvsx == true }}
         env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
           VSIX: ${{ needs.package.outputs.vsix }}
         run: |
           set -euo pipefail
           test -f "${VSIX}"
+          if [[ -z "${OVSX_PAT:-}" ]]; then
+            echo "::error::OVSX_PAT secret is required for Open VSX pre-release publish (Trusted Publishing stays on ci.yaml)."
+            exit 1
+          fi
           set +e
-          out="$(npx --yes ovsx@1.4.0 publish --trusted-publishing --pre-release --skip-duplicate \
+          out="$(npx --yes ovsx@1.4.0 publish --pre-release --skip-duplicate -p "${OVSX_PAT}" \
             "${VSIX}" 2>&1)"
           rc=$?
           set -e
@@ -318,7 +327,7 @@ jobs:
             echo "- Extension: \`redhat.ansible\`"
             echo "- Version: \`${PUB_VERSION}\` (Marketplace pre-release)"
             echo "- Attempted commit: \`${PUB_SHA}\`"
-            echo "- Auth: Trusted Publishing (\`vsce --oidc\` / \`ovsx --trusted-publishing\`)"
+            echo "- Auth: Marketplace \`vsce --oidc\`; Open VSX \`OVSX_PAT\` (ci.yaml keeps Open VSX Trusted Publishing)"
             if [[ "${INPUT_PUBLISH_MARKETPLACE}" == "true" ]]; then
               echo "- Marketplace: \`${MARKETPLACE_RESULT:-unknown}\`"
             else
