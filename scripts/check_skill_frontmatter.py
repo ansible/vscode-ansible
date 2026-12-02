@@ -41,7 +41,7 @@ import yaml
 
 _FRONTMATTER_PARTS = 3
 
-_EXCLUDED_DIRS = {"node_modules", ".git", ".wdio-vscode", "dist", "out"}
+_EXCLUDED_DIRS = {"node_modules", ".git", ".wdio-vscode", ".vscode-test", "dist", "out"}
 
 # agentskills.io specification fields
 _SPEC_FIELDS: frozenset[str] = frozenset(
