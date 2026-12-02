@@ -38,7 +38,7 @@ overrides:
   # CVE-2026-118764: force minimatch 11+ on all resolution paths
   "minimatch": ">=11.0.1 <12"
   # minimatch@5/@9 default-import brace-expansion; v5 is named export only
-  "minimatch@5": ">=11.0.1 <12"
+  "minimatch@5": ">=11.0.8 <12"
   "minimatch@9": ">=11.0.1 <12"
   "fast-uri@3": ">=4.2.3 <5.0.0"
   "fast-uri": "4.2.3"
