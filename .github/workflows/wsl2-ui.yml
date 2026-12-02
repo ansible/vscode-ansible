@@ -57,10 +57,17 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: pnpm
+          # Do not use cache: pnpm here — on windows-2022 it can restore the
+          # store under D:/.pnpm-store, and tsc then fails with TS6231 resolving
+          # @types/node through those content-addressable paths.
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        shell: bash
+        run: |
+          # Keep the store on the workspace drive so TypeScript can follow
+          # pnpm's @types/node links (avoids TS6231 on D:/.pnpm-store).
+          pnpm config set store-dir "${GITHUB_WORKSPACE}/.pnpm-store"
+          pnpm install --frozen-lockfile
 
       - name: Compile
         run: pnpm run compile
