@@ -1,5 +1,7 @@
 # cspell:ignore oidc openvsx OPENVSX mxschmitt userns cgroupfs dorny xlarge
 name: ci
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease && inputs.mpr_dispatch_id != '' && format('MPR dispatch={0}', inputs.mpr_dispatch_id) || '' }}
 
 # Controls when the action will run. Triggers the workflow on push or pull request
 # events but only for the main branch
@@ -56,6 +58,11 @@ on:
         required: false
         type: boolean
         default: true
+      mpr_dispatch_id:
+        description: "MPR: correlation token from marketplace-prerelease dispatcher (run display title)"
+        required: false
+        type: string
+        default: ""
 
 # MPR publish must not be cancelled by unrelated ci pushes on main.
 # Use ci-mpr-* groups (not marketplace-prerelease-*) so a legacy next-branch
