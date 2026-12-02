@@ -72,13 +72,17 @@ jobs:
             exit 1
           fi
 
+          dispatch_id="$(openssl rand -hex 8)"
+          dispatch_started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
           gh workflow run ci.yaml --repo ansible/vscode-ansible --ref main \
             -f marketplace_prerelease=true \
             -f version="${INPUT_VERSION}" \
             -f sha="${sha}" \
             -f dry_run="${INPUT_DRY_RUN}" \
             -f publish_marketplace="${INPUT_PUBLISH_MARKETPLACE}" \
-            -f publish_openvsx="${INPUT_PUBLISH_OPENVSX}"
+            -f publish_openvsx="${INPUT_PUBLISH_OPENVSX}" \
+            -f mpr_dispatch_id="${dispatch_id}"
 
           if [[ -n "${sha}" ]]; then
             sha_display="${sha}"
@@ -89,12 +93,31 @@ jobs:
           fi
 
           ci_run_url=""
+          ci_run_lookup_note=""
           for _ in 1 2 3 4 5 6; do
             sleep 2
-            ci_run_url="$(gh run list --repo ansible/vscode-ansible --workflow ci.yaml \
-              --event workflow_dispatch --limit 1 --json url --jq '.[0].url // empty')"
-            [[ -n "${ci_run_url}" ]] && break
+            runs_json=""
+            if ! runs_json="$(gh run list --repo ansible/vscode-ansible --workflow ci.yaml \
+              --event workflow_dispatch --limit 30 \
+              --json url,displayTitle,createdAt 2>/dev/null)"; then
+              continue
+            fi
+            mapfile -t match_urls < <(
+              echo "$runs_json" | jq -r --arg since "$dispatch_started" --arg id "$dispatch_id" '
+                .[] | select(.createdAt >= $since and (.displayTitle | contains("dispatch=" + $id))) | .url'
+            )
+            if [[ ${#match_urls[@]} -eq 1 ]]; then
+              ci_run_url="${match_urls[0]}"
+              break
+            fi
+            if [[ ${#match_urls[@]} -gt 1 ]]; then
+              ci_run_lookup_note="multiple ci runs matched dispatch=${dispatch_id}; open Actions manually"
+              break
+            fi
           done
+          if [[ -z "${ci_run_url}" && -z "${ci_run_lookup_note}" ]]; then
+            ci_run_lookup_note="no unique ci run found for dispatch=${dispatch_id}; open Actions manually"
+          fi
 
           {
             echo "## Dispatched Marketplace pre-release to ci.yaml"
@@ -106,9 +129,10 @@ jobs:
             echo "- dry_run: \`${INPUT_DRY_RUN}\`"
             echo "- Marketplace: \`${INPUT_PUBLISH_MARKETPLACE}\`"
             echo "- Open VSX: \`${INPUT_PUBLISH_OPENVSX}\`"
+            echo "- dispatch_id: \`${dispatch_id}\`"
             if [[ -n "${ci_run_url}" ]]; then
               echo "- ci run: ${ci_run_url}"
             else
-              echo "- ci run: open the newest **ci** workflow_dispatch run for package/publish logs"
+              echo "- ci run: ${ci_run_lookup_note}"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
