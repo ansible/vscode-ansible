@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "ansible-devtools",
+  "description": "Ansible DevTools plugins for AI coding agents: collection and plugin discovery, documentation, task generation, playbook scaffolding, and execution environments.",
+  "owner": {
+    "name": "Red Hat Ansible DevTools",
+    "url": "https://github.com/ansible/vscode-ansible"
+  },
+  "plugins": [
+    {
+      "name": "ansible-devtools",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/ansible/vscode-ansible/releases/download/nightly-next/ansible-devtools-plugin.zip"
+      },
+      "description": "Ansible development toolkit for AI agents: 14 skills, an MCP server, and a language server, packaged as single-file Node.js bundles."
+    }
+  ]
+}
