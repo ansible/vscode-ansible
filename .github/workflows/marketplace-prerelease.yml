@@ -52,15 +52,15 @@ jobs:
   dispatch-ci:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUT_VERSION: ${{ inputs.version }}
+      INPUT_SHA: ${{ inputs.sha }}
+      INPUT_DRY_RUN: ${{ inputs.dry_run }}
+      INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
+      INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
     steps:
       - name: Dispatch ci.yaml marketplace pre-release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_VERSION: ${{ inputs.version }}
-          INPUT_SHA: ${{ inputs.sha }}
-          INPUT_DRY_RUN: ${{ inputs.dry_run }}
-          INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
-          INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
         run: |
           set -euo pipefail
           sha="${INPUT_SHA}"
