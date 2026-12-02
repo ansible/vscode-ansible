@@ -47,6 +47,10 @@ jobs:
     runs-on: windows-2022
     continue-on-error: true
     timeout-minutes: 20
+    # Project + env store paths must match in bash (install) and pwsh (compile);
+    # global pnpm config from Git Bash alone does not apply to later Windows steps.
+    env:
+      NPM_CONFIG_STORE_DIR: ${{ github.workspace }}/.pnpm-store
 
     steps:
       - uses: actions/checkout@v7
@@ -64,15 +68,18 @@ jobs:
       - name: Install dependencies
         shell: bash
         run: |
-          # Keep the store on the workspace drive so TypeScript can follow
-          # pnpm's @types/node links (avoids TS6231 on D:/.pnpm-store).
-          pnpm config set store-dir "${GITHUB_WORKSPACE}/.pnpm-store"
+          # Project .npmrc is read from every shell on Windows (unlike global config).
+          if ! grep -q '^store-dir=' .npmrc 2>/dev/null; then
+            echo 'store-dir=.pnpm-store' >> .npmrc
+          fi
           pnpm install --frozen-lockfile
 
       - name: Compile
+        shell: bash
         run: pnpm run compile
 
       - name: Bundle
+        shell: bash
         run: pnpm run build
 
       - parallel:
