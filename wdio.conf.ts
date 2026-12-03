@@ -33,11 +33,14 @@ export const config: WebdriverIO.Config = {
           "ansible.lightspeed.enabled": true,
           "ansible.validation.lint.enabled": false,
         },
+        // Match the service defaults before it converts keys to CLI flags.
+        // Kebab-case aliases would append duplicate flags instead of replacing
+        // disableExtensions and extensionsDir.
         vscodeArgs: {
-          "extensions-dir": extensionsDir,
-          "disable-extensions": false,
-          "disable-gpu": true,
-          "no-sandbox": true,
+          extensionsDir,
+          disableExtensions: false,
+          disableGpu: true,
+          noSandbox: true,
         },
       },
     },

@@ -26,6 +26,14 @@ vi.mock("@src/features/lightspeed/utils/webUtils", async (importOriginal) => {
   return { ...actual, getBaseUri: vi.fn() };
 });
 
+// Keep user-info tests on their stubbed transport. Requiring Electron here can
+// download its binary on a cold install before returning the global fetch.
+vi.mock("@src/features/lightspeed/api", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@src/features/lightspeed/api")>();
+  return { ...actual, getFetch: () => globalThis.fetch };
+});
+
 const getBaseUriMock = webUtils.getBaseUri as unknown as Mock;
 const getSessionMock = vscode.authentication.getSession as unknown as Mock;
 
