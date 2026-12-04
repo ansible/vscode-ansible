@@ -408,6 +408,51 @@ describe("PythonEnvironmentService", function () {
       );
     });
 
+    it("should not block initialization while the PET warning is pending", async function () {
+      mockGetExtension.mockImplementation((id: string) => {
+        if (id === PYTHON_ENVS_EXTENSION_ID) {
+          return {
+            isActive: true,
+            extensionPath: "/ext/path",
+            exports: makeMockEnvsApi(),
+            activate: vi.fn(),
+          };
+        }
+        if (id === "ms-python.python") {
+          return { isActive: true, activate: vi.fn() };
+        }
+        return undefined;
+      });
+      mockExistsSync.mockReturnValue(false);
+      mockShowWarningMessage.mockImplementation(
+        () => new Promise(() => undefined),
+      );
+      mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+
+      const initialization = service.initialize();
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          initialization.then((result) => {
+            expect(result).toBe(true);
+            expect(service.isAvailable()).toBe(true);
+          }),
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(
+              () => reject(new Error("Initialization did not complete")),
+              1000,
+            );
+          }),
+        ]);
+      } finally {
+        if (timeout) {
+          clearTimeout(timeout);
+        }
+      }
+
+      expect(mockShowWarningMessage).toHaveBeenCalled();
+    });
+
     it("should open link when Learn More is selected on PET warning", async function () {
       mockGetExtension.mockImplementation((id: string) => {
         if (id === PYTHON_ENVS_EXTENSION_ID) {

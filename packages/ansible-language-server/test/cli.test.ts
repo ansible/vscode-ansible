@@ -4,10 +4,11 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { canonicalPath, cliEntryArg, run } from "@src/cli.js";
@@ -24,13 +25,16 @@ const pkg = JSON.parse(readFileSync(resolve(pkgRoot, "package.json"), "utf8"));
  * @param args - CLI arguments after the binary path.
  * @returns Captured process result.
  */
-function runBuiltCli(args: string[]): {
+function runBuiltCli(
+  args: string[],
+  executablePath = binPath,
+): {
   status: number | null;
   stdout: string;
   stderr: string;
 } {
   try {
-    const stdout = execFileSync(process.execPath, [binPath, ...args], {
+    const stdout = execFileSync(process.execPath, [executablePath, ...args], {
       timeout: 30_000,
       encoding: "utf8",
       env: { ...process.env, NODE_NO_WARNINGS: "1" },
@@ -87,6 +91,22 @@ describe("CLI entry point (built bin)", () => {
     // dist embeds PACKAGE_VERSION at compile time. CI's als:package task
     // temporarily sets package.json version then resets it to 0.0.0, so the
     // baked binary may differ from the package.json the test reads now.
+    expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it("starts when invoked through a symlinked package path", () => {
+    tempDir = mkdtempSync(join(tmpdir(), "als-cli-symlink-"));
+    const linkedPkgRoot = join(tempDir, "linked-package");
+    symlinkSync(
+      pkgRoot,
+      linkedPkgRoot,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const linkedBinPath = join(linkedPkgRoot, relative(pkgRoot, binPath));
+    const result = runBuiltCli(["--version"], linkedBinPath);
+
+    expect(result.status).toBe(0);
     expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
   });
 

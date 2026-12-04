@@ -4,7 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-/** Normalize paths so argv[1] matches __filename on macOS (/private symlinks). */
+/** Normalize paths so argv[1] matches the module path when either uses symlinks. */
 export function canonicalPath(filePath: string): string {
   const resolved = path.resolve(filePath);
   try {

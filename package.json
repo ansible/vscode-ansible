@@ -1,5 +1,6 @@
 {
   "activationEvents": [
+    "onLanguage:ansible",
     "onLanguage:yaml",
     "onLanguage:yml",
     "workspaceContains:tox-ansible.ini",
