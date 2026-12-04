@@ -1,4 +1,4 @@
-# cspell:ignore oidc openvsx OPENVSX mxschmitt userns cgroupfs dorny xlarge
+# cspell:ignore oidc mxschmitt userns cgroupfs dorny xlarge Namithlj openvsx OPENVSX
 name: ci
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease && inputs.mpr_dispatch_id != '' && format('MPR dispatch={0}', inputs.mpr_dispatch_id) || '' }}
@@ -530,7 +530,7 @@ jobs:
       - name: Upload test logs and reports as logs-${{ matrix.name }}-${{ matrix.task-name }}.zip
         # git-leaks not support on Windows (except WSL which runs Linux)
         if: ${{ !cancelled() && (runner.os != 'Windows' || contains(matrix.name, 'wsl')) }}
-        uses: ansible/actions/upload-artifact@main
+        uses: Namithlj/actions/upload-artifact@d875ec10478584474ac54ea7c08f1125076d36cb
         with:
           name: logs-${{ matrix.id }}-${{ matrix.os }}-${{ github.run_attempt }}.zip
           path: |
