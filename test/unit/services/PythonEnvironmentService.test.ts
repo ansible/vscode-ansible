@@ -309,6 +309,35 @@ describe("PythonEnvironmentService", function () {
   });
 
   describe("initialize — PET missing fallback", function () {
+    it("should initialize while the PET warning remains open", async function () {
+      mockGetExtension.mockImplementation((id: string) => {
+        if (id === PYTHON_ENVS_EXTENSION_ID) {
+          return { isActive: true, extensionPath: "/ext/path" };
+        }
+        if (id === "ms-python.python") {
+          return { isActive: true };
+        }
+        return undefined;
+      });
+      mockExistsSync.mockReturnValue(false);
+      mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+      let dismissWarning!: () => void;
+      mockShowWarningMessage.mockReturnValue(
+        new Promise<undefined>((resolve) => {
+          dismissWarning = () => resolve(undefined);
+        }),
+      );
+
+      const initializing = service.initialize();
+      try {
+        await vi.waitUntil(() => service.isAvailable());
+        expect(await initializing).toBe(true);
+      } finally {
+        dismissWarning();
+        await initializing;
+      }
+    });
+
     it("should fall back to Python extension when PET is missing", async function () {
       mockGetExtension.mockImplementation((id: string) => {
         if (id === PYTHON_ENVS_EXTENSION_ID) {
