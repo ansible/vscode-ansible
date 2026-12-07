@@ -308,6 +308,68 @@ describe("PythonEnvironmentService", function () {
     });
   });
 
+  describe("initialization notifications", function () {
+    it.each([
+      ["missing PET", false, false],
+      ["missing PET", false, true],
+      ["unavailable Environments API", true, false],
+      ["unavailable Environments API", true, true],
+    ])(
+      "should initialize with %s when PET exists=%s and notification rejects=%s",
+      async (_scenario, petAvailable, rejectNotification) => {
+        mockGetExtension.mockImplementation((id: string) => {
+          if (id === PYTHON_ENVS_EXTENSION_ID) {
+            return {
+              isActive: true,
+              extensionPath: "/ext/path",
+              exports: {},
+              activate: vi.fn(),
+            };
+          }
+          if (id === "ms-python.python") {
+            return { isActive: true, activate: vi.fn() };
+          }
+          return undefined;
+        });
+        mockExistsSync.mockReturnValue(petAvailable);
+        mockGetConfiguration.mockReturnValue({
+          get: vi.fn().mockReturnValue(false),
+        });
+        mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+
+        let dismiss: ((value: undefined) => void) | undefined;
+        if (rejectNotification) {
+          mockShowWarningMessage.mockRejectedValue(
+            new Error("Notification unavailable"),
+          );
+        } else {
+          mockShowWarningMessage.mockImplementation(
+            () =>
+              new Promise<undefined>((resolve) => {
+                dismiss = resolve;
+              }),
+          );
+        }
+
+        const initializing = service.initialize(makeMockContext());
+        const outcome = initializing.then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
+        try {
+          await expect.poll(() => mockPythonExtApi.mock.calls.length).toBe(1);
+          expect(await outcome).toEqual({ value: true });
+          expect(service.isAvailable()).toBe(true);
+          expect(service.hasFullApi()).toBe(false);
+          expect(mockShowWarningMessage).toHaveBeenCalledTimes(1);
+        } finally {
+          dismiss?.(undefined);
+          await outcome;
+        }
+      },
+    );
+  });
+
   describe("initialize — PET missing fallback", function () {
     it("should fall back to Python extension when PET is missing", async function () {
       mockGetExtension.mockImplementation((id: string) => {
