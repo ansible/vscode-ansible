@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "ansible": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${CURSOR_PLUGIN_ROOT}/dist/mcp-server.js"],
+      "env": {
+        "ANSIBLE_SKILL_SOURCES": "[{\"type\":\"local\",\"path\":\"${CURSOR_PLUGIN_ROOT}/skills\"}]"
+      }
+    }
+  }
+}

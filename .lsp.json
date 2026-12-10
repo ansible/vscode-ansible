@@ -1,7 +1,7 @@
 {
   "ansible-language-server": {
     "command": "node",
-    "args": ["${PLUGIN_ROOT}/dist/language-server.js", "--stdio"],
+    "args": ["${CLAUDE_PLUGIN_ROOT}/dist/language-server.js", "--stdio"],
     "extensionToLanguage": {
       ".yml": "yaml",
       ".yaml": "yaml"
