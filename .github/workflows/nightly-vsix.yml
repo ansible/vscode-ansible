@@ -57,13 +57,15 @@ jobs:
           compact=${compact//T/}
           compact=${compact%Z}
           pnpm pkg set "version=0.0.1-next.${compact}"
-          echo "NIGHTLY_BUILT=${built}" >> "$GITHUB_ENV"
           # build-plugin.sh takes the plugin manifest version from PLUGIN_VERSION.
           # Stamping it keeps the plugin zip in step with the VSIX and gives
           # Claude Code a new version to cache per nightly instead of reusing
           # a cached 0.0.1 payload.
-          echo "PLUGIN_VERSION=0.0.1-next.${compact}" >> "$GITHUB_ENV"
-          echo "PLUGIN_ASSET=ansible-devtools-plugin-${compact}.zip" >> "$GITHUB_ENV"
+          {
+            echo "NIGHTLY_BUILT=${built}"
+            echo "PLUGIN_VERSION=0.0.1-next.${compact}"
+            echo "PLUGIN_ASSET=ansible-devtools-plugin-${compact}.zip"
+          } >> "$GITHUB_ENV"
 
       - name: Package
         run: pnpm run package
