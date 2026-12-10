@@ -718,6 +718,65 @@ describe("PythonEnvironmentService", function () {
   });
 
   describe("_isPetAvailable", function () {
+    const mockBothExtensions = (envsApi = makeMockEnvsApi()) => {
+      mockGetExtension.mockImplementation((id: string) => {
+        if (id === PYTHON_ENVS_EXTENSION_ID) {
+          return {
+            isActive: true,
+            extensionPath: "/envs/ext",
+            exports: envsApi,
+            activate: vi.fn(),
+          };
+        }
+        if (id === "ms-python.python") {
+          return {
+            isActive: true,
+            extensionPath: "/python/ext",
+            activate: vi.fn(),
+          };
+        }
+        return undefined;
+      });
+    };
+
+    it("should use the Environments API when PET only ships with ms-python.python", async function () {
+      const envsApi = makeMockEnvsApi();
+      mockBothExtensions(envsApi);
+      mockExistsSync.mockImplementation((p: fs.PathLike) =>
+        String(p).startsWith(path.join("/python/ext", "python-env-tools")),
+      );
+      mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+
+      const result = await service.initialize();
+
+      expect(result).toBe(true);
+      expect(service.hasFullApi()).toBe(true);
+      expect(service.getApi()).toBe(envsApi);
+      expect(mockShowWarningMessage).not.toHaveBeenCalled();
+      expect(mockExistsSync).toHaveBeenCalledWith(
+        expect.stringContaining(path.join("/envs/ext", "python-env-tools")),
+      );
+    });
+
+    it("should warn when neither extension ships PET", async function () {
+      mockBothExtensions();
+      mockExistsSync.mockReturnValue(false);
+      mockShowWarningMessage.mockResolvedValue(undefined);
+      mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+
+      await service.initialize();
+
+      expect(service.hasFullApi()).toBe(false);
+      expect(mockExistsSync).toHaveBeenCalledWith(
+        expect.stringContaining(path.join("/python/ext", "python-env-tools")),
+      );
+      expect(mockShowWarningMessage).toHaveBeenCalledWith(
+        expect.stringContaining("PET binary missing"),
+        "Don't show again",
+        "Learn More",
+      );
+    });
+
     it("should check for pet binary on linux/mac", async function () {
       const originalPlatform = process.platform;
       try {
