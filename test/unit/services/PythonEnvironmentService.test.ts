@@ -320,7 +320,7 @@ describe("PythonEnvironmentService", function () {
         return undefined;
       });
       mockExistsSync.mockReturnValue(false);
-      mockShowWarningMessage.mockReturnValue(new Promise(() => {}));
+      mockShowWarningMessage.mockReturnValue(new Promise(vi.fn()));
       mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
 
       expect(await service.initialize(makeMockContext())).toBe(true);
