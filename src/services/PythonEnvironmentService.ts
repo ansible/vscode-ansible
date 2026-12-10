@@ -102,18 +102,31 @@ export class PythonEnvironmentService implements vscode.Disposable {
   // ---------------------------------------------------------------------------
 
   /**
-   * Check whether the PET binary exists in the Environments extension's
-   * install directory. Returns false when the python-env-tools directory
-   * is missing entirely (OpenVSX universal build issue).
+   * Check whether the Environments extension has a PET binary to run. Like
+   * the Environments extension itself, look in its own install directory
+   * first, then in ms-python.python's. Returns false when neither has one
+   * (OpenVSX universal build issue).
    */
   private _isPetAvailable(extensionPath: string): boolean {
     const binary = process.platform === "win32" ? "pet.exe" : "pet";
-    const petPath = path.join(extensionPath, "python-env-tools", "bin", binary);
-    const exists = fs.existsSync(petPath);
-    console.log(
-      `[Ansible] PET binary check: ${petPath} — ${exists ? "found" : "missing"}`,
-    );
-    return exists;
+    const searchPaths = [
+      extensionPath,
+      vscode.extensions.getExtension(PYTHON_EXT_ID)?.extensionPath,
+    ];
+    for (const dir of searchPaths) {
+      if (!dir) {
+        continue;
+      }
+      const petPath = path.join(dir, "python-env-tools", "bin", binary);
+      const exists = fs.existsSync(petPath);
+      console.log(
+        `[Ansible] PET binary check: ${petPath} — ${exists ? "found" : "missing"}`,
+      );
+      if (exists) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // ---------------------------------------------------------------------------
