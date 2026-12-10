@@ -484,6 +484,23 @@ jobs:
             run: task wdio && task wdio --status && task build --status
             timeout-minutes: 30
 
+      - name: Collect WDIO logs
+        if: ${{ always() && runner.os != 'Windows' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+
+          source = Path('out/tmp/wdio-storage')
+          destination = Path('out/log/wdio')
+          for log in source.glob('*/settings/logs/**/*.log'):
+              target = destination / log.relative_to(source)
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(log, target)
+          PY
+          find out/log/wdio -type f -name '*.log' -exec python3 tools/sanitize-logs.py {} + 2>/dev/null || true
+
       - name: task coverage
         if: ${{ runner.os != 'Windows' }}
         run: task coverage
