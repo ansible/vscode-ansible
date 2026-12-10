@@ -3,9 +3,12 @@
  * Verify the agent plugin package produced by scripts/build-plugin.sh.
  *
  * This guards contracts that the JSON schemas do not enforce:
- *   - the two MCP configs are not interchangeable (Claude Code reads .mcp.json
- *     and expands ${CLAUDE_PLUGIN_ROOT}; Cursor reads mcp.json and expands
- *     ${CURSOR_PLUGIN_ROOT} -- it does not expand the standard's ${PLUGIN_ROOT}),
+ *   - the portable MCP manifest uses the Agent Plugins ${PLUGIN_ROOT} token and
+ *     the portable spec's $schema + type; the Cursor variant in mcp.cursor.json
+ *     carries ${CURSOR_PLUGIN_ROOT}; Claude Code uses .mcp.json/${CLAUDE_PLUGIN_ROOT}.
+ *     None of the three is interchangeable,
+ *   - the root Agent Plugins manifest declares the schema id every
+ *     spec-conformant host validates against,
  *   - the archive-root plugin.json exists, since the Agent Plugins standard puts
  *     the manifest there and a host that only reads the standard finds nothing
  *     without it,
@@ -49,6 +52,9 @@ const claudeManifest = readJson('.claude-plugin/plugin.json');
 if (claudeManifest && claudeManifest.name !== EXPECTED_NAME) {
     fail(`.claude-plugin/plugin.json name is ${JSON.stringify(claudeManifest.name)}, expected ${EXPECTED_NAME}`);
 }
+if (claudeManifest && claudeManifest.$schema !== 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json') {
+    fail(`plugin.json $schema is ${JSON.stringify(claudeManifest.$schema)}, expected the Agent Plugins 1.0.0 id`);
+}
 for (const host of ['plugin.json', '.plugin/plugin.json', '.cursor-plugin/plugin.json']) {
     const manifest = readJson(host);
     if (manifest && claudeManifest && JSON.stringify(manifest) !== JSON.stringify(claudeManifest)) {
@@ -83,13 +89,33 @@ if (portableMcp) {
     }
     const raw = JSON.stringify(portableMcp);
     if (raw.includes('${CLAUDE_PLUGIN_ROOT}')) {
-        fail('mcp.json uses ${CLAUDE_PLUGIN_ROOT}; the Cursor placeholder is ${CURSOR_PLUGIN_ROOT}');
+        fail('mcp.json uses ${CLAUDE_PLUGIN_ROOT}; the portable token is ${PLUGIN_ROOT}');
     }
+    if (raw.includes('${CURSOR_PLUGIN_ROOT}')) {
+        fail('mcp.json uses ${CURSOR_PLUGIN_ROOT}; the portable token is ${PLUGIN_ROOT}');
+    }
+    if (!raw.includes('${PLUGIN_ROOT}')) {
+        fail('mcp.json does not reference ${PLUGIN_ROOT}');
+    }
+}
+
+// --- Cursor MCP config (shipped separately) -------------------------------
+const cursorMcp = readJson('mcp.cursor.json');
+if (cursorMcp) {
+    if (cursorMcp.$schema !== 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json') {
+        fail(`mcp.cursor.json $schema is ${JSON.stringify(cursorMcp.$schema)}`);
+    }
+    const entries = Object.entries(cursorMcp.mcpServers ?? {});
+    if (entries.length === 0) fail('mcp.cursor.json declares no mcpServers');
+    for (const [name, server] of entries) {
+        if (server.type === undefined) fail(`mcp.cursor.json server ${name} has no type`);
+    }
+    const raw = JSON.stringify(cursorMcp);
     if (raw.includes('${PLUGIN_ROOT}')) {
-        fail('mcp.json uses ${PLUGIN_ROOT}; Cursor does not expand it, so the server cannot start');
+        fail('mcp.cursor.json uses ${PLUGIN_ROOT}; Cursor expands ${CURSOR_PLUGIN_ROOT}');
     }
     if (!raw.includes('${CURSOR_PLUGIN_ROOT}')) {
-        fail('mcp.json does not reference ${CURSOR_PLUGIN_ROOT}');
+        fail('mcp.cursor.json does not reference ${CURSOR_PLUGIN_ROOT}');
     }
 }
 

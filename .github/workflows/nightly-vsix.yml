@@ -113,7 +113,7 @@ jobs:
             echo "Install this file in VS Code; it is not published to the Marketplace."
             echo
             echo "\`ansible-devtools-plugin.zip\` is the same commit built as an AI agent plugin"
-            echo "(14 skills, MCP server, language server) for Claude Code and other Open Plugin hosts:"
+            echo "(14 skills, MCP server, language server) for Claude Code; a portable Open Plugin manifest is included but not host-verified:"
             echo
             echo "  claude plugin marketplace add ansible/vscode-ansible@next"
             echo "  claude plugin install ansible-devtools"

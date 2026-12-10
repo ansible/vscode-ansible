@@ -42,6 +42,7 @@ done
 # Write plugin.json (identical for all hosts)
 cat > "$PLUGIN_DIR/.plugin/plugin.json" <<EOF
 {
+  "\$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ansible-devtools",
   "version": "$VERSION",
   "description": "Ansible development toolkit — plugin discovery, documentation, task generation, scaffolding, and execution environments for AI agents.",
@@ -76,18 +77,37 @@ cp "$PLUGIN_DIR/.plugin/plugin.json" "$PLUGIN_DIR/.claude-plugin/plugin.json"
 
 # Write the two MCP configurations. They are NOT interchangeable:
 #
-#   mcp.json    — Agent Plugins v1 manifest (Cursor and other Open Plugin
-#                 hosts). Keeps the standard's $schema and `type`, but uses
-#                 ${CURSOR_PLUGIN_ROOT}: Cursor is the host that reads this file
-#                 and it does not expand the standard's ${PLUGIN_ROOT} or
-#                 ${PLUGIN_DATA}. A host that only understands ${PLUGIN_ROOT}
-#                 needs that one token changed; none is verified yet.
-#   .mcp.json   — Claude Code's own config. Claude Code does not read mcp.json at
+#   mcp.json      — portable Agent Plugins v1 manifest for spec-conformant
+#                 hosts. Keeps the standard's $schema, `type` and ${PLUGIN_ROOT}
+#                 token; the standard assigns no meaning to ${CURSOR_PLUGIN_ROOT},
+#                 so a conforming host has no obligation to expand it.
+#   mcp.cursor.json — Cursor's config, kept separate from the portable one.
+#                 Cursor expands ${CURSOR_PLUGIN_ROOT} but is unverified
+#                 against a release. Cursor reads the root mcp.json, so a
+#                 local Cursor install must copy this file over mcp.json to
+#                 load the MCP server.
+#   .mcp.json     — Claude Code's own config. Claude Code does not read mcp.json at
 #                 all, and expands ${CLAUDE_PLUGIN_ROOT}, not ${PLUGIN_ROOT}.
 #
 # Writing one file and copying it to the other name leaves one host with a server
 # that cannot start, which is what happened before this split.
 cat > "$PLUGIN_DIR/mcp.json" <<EOF
+{
+  "\$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "ansible": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["\${PLUGIN_ROOT}/servers/mcp-server.js"],
+      "env": {
+        "ANSIBLE_SKILL_SOURCES": "[{\"type\":\"local\",\"path\":\"\${PLUGIN_ROOT}/skills\"}]"
+      }
+    }
+  }
+}
+EOF
+
+cat > "$PLUGIN_DIR/mcp.cursor.json" <<EOF
 {
   "\$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
@@ -158,7 +178,9 @@ All servers are bundled as single-file Node.js scripts — no package install re
 ### Cursor
 
 Packaged but not verified end to end. The zip carries the root \`plugin.json\`
-and an \`mcp.json\` written for \`\${CURSOR_PLUGIN_ROOT}\`, which Cursor expands.
+and a separate \`mcp.cursor.json\` written for \`\${CURSOR_PLUGIN_ROOT}\`, which Cursor expands.
+Cursor reads the root \`mcp.json\` (portable \`\${PLUGIN_ROOT}\`), so override it first:
+copy \`mcp.cursor.json\` to \`mcp.json\`.
 For a local install, unzip or symlink this directory into
 \`~/.cursor/plugins/local/ansible-devtools/\` and reload the window.
 

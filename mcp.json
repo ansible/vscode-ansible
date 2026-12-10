@@ -4,9 +4,9 @@
     "ansible": {
       "type": "stdio",
       "command": "node",
-      "args": ["${CURSOR_PLUGIN_ROOT}/dist/mcp-server.js"],
+      "args": ["${PLUGIN_ROOT}/dist/mcp-server.js"],
       "env": {
-        "ANSIBLE_SKILL_SOURCES": "[{\"type\":\"local\",\"path\":\"${CURSOR_PLUGIN_ROOT}/skills\"}]"
+        "ANSIBLE_SKILL_SOURCES": "[{\"type\":\"local\",\"path\":\"${PLUGIN_ROOT}/skills\"}]"
       }
     }
   }
