@@ -83,7 +83,9 @@ export class PythonEnvironmentService implements vscode.Disposable {
         console.warn(
           "[Ansible] PET binary not found — environment discovery will be degraded",
         );
-        await this._showPetWarning();
+        void this._showPetWarning().catch((error: unknown) => {
+          console.warn("[Ansible] Failed to show PET warning:", error);
+        });
         await this._initFromPythonExtension();
       }
     } else {
