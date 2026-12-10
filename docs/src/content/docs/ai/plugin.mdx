@@ -33,7 +33,7 @@ Where the packaged zip works today, and where it does not:
 
 | Host | How to get it | Status |
 |------|---------------|--------|
-| **Claude Code** | `claude plugin marketplace add ansible/vscode-ansible@next`, then `claude plugin install ansible-devtools` | **Supported.** The skills load and the MCP server starts from the installed plugin directory. |
+| **Claude Code** | `claude plugin marketplace add ansible/vscode-ansible@plugin-catalog`, then `claude plugin install ansible-devtools` | **Supported.** The skills load and the MCP server starts from the installed plugin directory. |
 | **Cursor** | Copy `mcp.cursor.json` to `mcp.json`, then symlink a local build or unzip the artifact into `~/.cursor/plugins/local/` | **Packaged, not yet verified.** The zip carries a root `plugin.json`, the layout Cursor loads for a spec-conformant plugin, and a separate `mcp.cursor.json` written against `${CURSOR_PLUGIN_ROOT}`, which Cursor does expand — Cursor reads the root `mcp.json`, so it must be overridden first. Untested against a Cursor release, and the marketplace listing is not published, so local install only. |
 | **Other Agent Plugins hosts** (Codex and others) | — | **Portable but not verified.** The manifest sits at the archive root with the standard's `$schema`, and `mcp.json` uses the standard's `${PLUGIN_ROOT}`, as the spec requires. Not checked against a live host, so treat as experimental. |
 
@@ -52,7 +52,7 @@ The Cursor marketplace listing referred to below is not published yet. Until Cur
   <TabItem label="Claude Code">
     ```bash
     # Add the marketplace source (`@next` until the catalog lands on main)
-    claude plugin marketplace add ansible/vscode-ansible@next
+    claude plugin marketplace add ansible/vscode-ansible@plugin-catalog
 
     # Install the plugin
     claude plugin install ansible-devtools

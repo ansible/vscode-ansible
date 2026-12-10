@@ -63,6 +63,7 @@ jobs:
           # Claude Code a new version to cache per nightly instead of reusing
           # a cached 0.0.1 payload.
           echo "PLUGIN_VERSION=0.0.1-next.${compact}" >> "$GITHUB_ENV"
+          echo "PLUGIN_ASSET=ansible-devtools-plugin-${compact}.zip" >> "$GITHUB_ENV"
 
       - name: Package
         run: pnpm run package
@@ -93,7 +94,7 @@ jobs:
       - name: Upload plugin artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: ansible-devtools-plugin.zip
+          name: ${{ env.PLUGIN_ASSET }}
           path: dist/ansible-devtools-plugin.zip
           archive: false
           retention-days: 14
@@ -104,6 +105,8 @@ jobs:
         run: |
           sha=$(git rev-parse HEAD)
           notes="${RUNNER_TEMP}/notes.md"
+          plugin_zip="dist/${PLUGIN_ASSET}"
+          cp dist/ansible-devtools-plugin.zip "${plugin_zip}"
           {
             echo "Nightly VSIX from the \`next\` branch."
             echo
@@ -112,23 +115,28 @@ jobs:
             echo
             echo "Install this file in VS Code; it is not published to the Marketplace."
             echo
-            echo "\`ansible-devtools-plugin.zip\` is the same commit built as an AI agent plugin"
+            echo "\`${PLUGIN_ASSET}\` is the same commit built as an AI agent plugin"
             echo "(14 skills, MCP server, language server) for Claude Code; a portable Open Plugin manifest is included but not host-verified:"
             echo
-            echo "  claude plugin marketplace add ansible/vscode-ansible@next"
+            echo "  claude plugin marketplace add ansible/vscode-ansible@plugin-catalog"
             echo "  claude plugin install ansible-devtools"
             echo
-            echo "Both assets are overwritten on each run so the download URLs stay stable."
+            echo "The VSIX keeps its rolling URL; the plugin zip is immutable per nightly"
+            echo "and is never deleted, so a failed or cancelled publish cannot break the"
+            echo "documented install URL. The live marketplace catalog lives on the"
+            echo "\`plugin-catalog\` branch, refreshed after each verified publish."
             echo
             echo "https://github.com/${GITHUB_REPOSITORY}/commits/${sha}"
           } > "${notes}"
 
           if gh release view nightly-next >/dev/null 2>&1; then
-            # Assets first: the download URLs resolve by release tag, not by the
-            # commit the tag points at, so publishing must not depend on the tag
-            # move below succeeding.
+            # Immutable plugin asset first: never clobbered, and the catalog
+            # is repointed only after the new URL resolves, so a failed or
+            # cancelled publish leaves the documented install URL working.
+            gh release upload nightly-next "${plugin_zip}"
+            # The VSIX keeps its rolling name and URL; overwriting it is safe
+            # because nothing durable points at that asset.
             gh release upload nightly-next ansible-next.vsix --clobber
-            gh release upload nightly-next dist/ansible-devtools-plugin.zip --clobber
             # Best effort. Tag protection no longer blocks `update` on
             # `nightly-next` (the tag rulesets were split so the rolling tag may
             # move while release tags stay immutable), but a refused move must
@@ -146,10 +154,56 @@ jobs:
               --latest=false \
               --notes-file "${notes}"
           else
-            gh release create nightly-next ansible-next.vsix dist/ansible-devtools-plugin.zip \
+            gh release create nightly-next ansible-next.vsix "${plugin_zip}" \
               --prerelease \
               --latest=false \
               --title "Nightly (next)" \
               --notes-file "${notes}" \
               --target "${sha}"
           fi
+
+      - name: Verify the published plugin asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly-next/${PLUGIN_ASSET}"
+          code=$(curl -sL -o "${RUNNER_TEMP}/verify-plugin.zip" -w '%{http_code}' "${url}")
+          echo "HTTP ${code} ${url}"
+          if [ "${code}" != 200 ]; then
+            echo "::error::published plugin asset did not resolve: ${url} (HTTP ${code})"
+            exit 1
+          fi
+          if ! cmp -s "${RUNNER_TEMP}/verify-plugin.zip" "dist/${PLUGIN_ASSET}"; then
+            echo "::error::published plugin asset does not match the local build (${url})"
+            exit 1
+          fi
+
+      - name: Refresh the plugin-catalog branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly-next/${PLUGIN_ASSET}"
+          work="${RUNNER_TEMP}/plugin-catalog"
+          rm -rf "${work}" && mkdir -p "${work}/.claude-plugin"
+          python3 - "${GITHUB_WORKSPACE}/.claude-plugin/marketplace.json" "${work}/.claude-plugin/marketplace.json" "${url}" <<'PY'
+          import json, sys
+          src, dst, url = sys.argv[1:]
+          data = json.load(open(src))
+          for plugin in data.get("plugins", []):
+              source = plugin.get("source")
+              if isinstance(source, dict) and source.get("source") == "archive":
+                  source["url"] = url
+          with open(dst, "w") as fh:
+              json.dump(data, fh, indent=2)
+              fh.write("\n")
+          PY
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+          cd "${work}"
+          git init -q
+          git switch --orphan plugin-catalog
+          git add .claude-plugin/marketplace.json
+          git commit -q -m "chore(catalog): point at ${PLUGIN_VERSION}"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin plugin-catalog

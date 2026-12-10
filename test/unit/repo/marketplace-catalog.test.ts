@@ -62,7 +62,7 @@ describe('documented install command', () => {
 
     it.each(sources)('%s points at a ref that carries the catalog', (source) => {
         const body = read(source);
-        const command = 'claude plugin marketplace add ansible/vscode-ansible@next';
+        const command = 'claude plugin marketplace add ansible/vscode-ansible@plugin-catalog';
         expect(body).toContain(command);
         expect(body).not.toMatch(/claude plugin marketplace add ansible\/vscode-ansible\s*$/m);
     });

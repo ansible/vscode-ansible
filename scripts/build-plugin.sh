@@ -186,7 +186,7 @@ For a local install, unzip or symlink this directory into
 
 ### Claude Code
 \`\`\`bash
-claude plugin marketplace add ansible/vscode-ansible@next
+claude plugin marketplace add ansible/vscode-ansible@plugin-catalog
 claude plugin install ansible-devtools
 
 # Or for testing (session-only):
