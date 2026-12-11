@@ -326,12 +326,10 @@ describe("PythonEnvironmentService", function () {
       const warn = vi.spyOn(console, "warn");
 
       expect(await service.initialize(makeMockContext())).toBe(true);
-      await vi.waitFor(() => {
-        expect(warn).toHaveBeenCalledWith(
-          "[Ansible] Failed to show PET warning:",
-          error,
-        );
-      });
+      expect(warn).toHaveBeenCalledWith(
+        "[Ansible] Failed to show PET warning:",
+        error,
+      );
       expect(service.isAvailable()).toBe(true);
     });
 
@@ -1604,12 +1602,10 @@ describe("PythonEnvironmentService", function () {
       const warn = vi.spyOn(console, "warn");
 
       expect(await service.initialize()).toBe(true);
-      await vi.waitFor(() => {
-        expect(warn).toHaveBeenCalledWith(
-          "[Ansible] Failed to prompt for Python setting:",
-          error,
-        );
-      });
+      expect(warn).toHaveBeenCalledWith(
+        "[Ansible] Failed to prompt for Python setting:",
+        error,
+      );
       expect(service.isAvailable()).toBe(true);
     });
 
