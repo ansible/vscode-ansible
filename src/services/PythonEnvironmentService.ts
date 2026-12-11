@@ -83,7 +83,9 @@ export class PythonEnvironmentService implements vscode.Disposable {
         console.warn(
           "[Ansible] PET binary not found — environment discovery will be degraded",
         );
-        await this._showPetWarning();
+        void this._showPetWarning().catch((error: unknown) => {
+          console.warn("[Ansible] Failed to show PET warning:", error);
+        });
         await this._initFromPythonExtension();
       }
     } else {
@@ -149,7 +151,9 @@ export class PythonEnvironmentService implements vscode.Disposable {
         console.warn(
           "[Ansible] Python Environments extension found but API not available",
         );
-        await this._checkAndPromptForSetting();
+        void this._checkAndPromptForSetting().catch((error: unknown) => {
+          console.warn("[Ansible] Failed to prompt for Python setting:", error);
+        });
         await this._initFromPythonExtension();
       }
     } catch (error) {
