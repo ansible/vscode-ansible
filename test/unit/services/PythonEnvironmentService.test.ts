@@ -309,6 +309,49 @@ describe("PythonEnvironmentService", function () {
   });
 
   describe("initialize — PET missing fallback", function () {
+    it("continues initialization when the PET warning fails", async function () {
+      mockGetExtension.mockImplementation((id: string) => {
+        if (id === PYTHON_ENVS_EXTENSION_ID) {
+          return { isActive: true, extensionPath: "/ext/path" };
+        }
+        if (id === "ms-python.python") {
+          return { isActive: true };
+        }
+        return undefined;
+      });
+      mockExistsSync.mockReturnValue(false);
+      const error = new Error("Warning failed");
+      mockShowWarningMessage.mockRejectedValue(error);
+      mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+      const warn = vi.spyOn(console, "warn");
+
+      expect(await service.initialize(makeMockContext())).toBe(true);
+      expect(warn).toHaveBeenCalledWith(
+        "[Ansible] Failed to show PET warning:",
+        error,
+      );
+      expect(service.isAvailable()).toBe(true);
+    });
+
+    it("initializes the fallback while the PET warning is unanswered", async function () {
+      mockGetExtension.mockImplementation((id: string) => {
+        if (id === PYTHON_ENVS_EXTENSION_ID) {
+          return { isActive: true, extensionPath: "/ext/path" };
+        }
+        if (id === "ms-python.python") {
+          return { isActive: true };
+        }
+        return undefined;
+      });
+      mockExistsSync.mockReturnValue(false);
+      mockShowWarningMessage.mockReturnValue(new Promise(vi.fn()));
+      mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+
+      expect(await service.initialize(makeMockContext())).toBe(true);
+      expect(mockShowWarningMessage).toHaveBeenCalled();
+      expect(service.isAvailable()).toBe(true);
+    });
+
     it("should fall back to Python extension when PET is missing", async function () {
       mockGetExtension.mockImplementation((id: string) => {
         if (id === PYTHON_ENVS_EXTENSION_ID) {
@@ -1535,6 +1578,37 @@ describe("PythonEnvironmentService", function () {
   });
 
   describe("_checkAndPromptForSetting", function () {
+    it("continues initialization when the settings warning fails", async function () {
+      mockGetConfiguration.mockReturnValue({
+        get: vi.fn().mockReturnValue(false),
+      });
+      mockGetExtension.mockImplementation((id: string) => {
+        if (id === PYTHON_ENVS_EXTENSION_ID) {
+          return {
+            isActive: true,
+            extensionPath: "/ext/path",
+            exports: undefined,
+          };
+        }
+        if (id === "ms-python.python") {
+          return { isActive: true };
+        }
+        return undefined;
+      });
+      mockExistsSync.mockReturnValue(true);
+      const error = new Error("Warning failed");
+      mockShowWarningMessage.mockRejectedValue(error);
+      mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+      const warn = vi.spyOn(console, "warn");
+
+      expect(await service.initialize()).toBe(true);
+      expect(warn).toHaveBeenCalledWith(
+        "[Ansible] Failed to prompt for Python setting:",
+        error,
+      );
+      expect(service.isAvailable()).toBe(true);
+    });
+
     it("should enable setting when user selects Enable Setting", async function () {
       const mockConfig = {
         get: vi.fn().mockReturnValue(false),
