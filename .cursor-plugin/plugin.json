@@ -1,4 +1,5 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ansible-devtools",
   "version": "0.0.1",
   "description": "Ansible development toolkit — plugin discovery, documentation, task generation, scaffolding, and execution environments for AI agents.",

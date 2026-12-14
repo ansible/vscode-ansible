@@ -53,7 +53,9 @@ jobs:
 
           - name: package
             if: runner.os != 'Windows'
-            run: pnpm run package
+            run: |
+              pnpm run package
+              node scripts/verify-plugin-package.mjs
 
           - name: build docs
             if: runner.os != 'Windows'

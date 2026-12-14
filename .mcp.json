@@ -2,9 +2,9 @@
   "mcpServers": {
     "ansible": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/dist/mcp-server.js"],
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/mcp-server.js"],
       "env": {
-        "ANSIBLE_SKILL_SOURCES": "[{\"type\":\"local\",\"path\":\"${PLUGIN_ROOT}/skills\"}]"
+        "ANSIBLE_SKILL_SOURCES": "[{\"type\":\"local\",\"path\":\"${CLAUDE_PLUGIN_ROOT}/skills\"}]"
       }
     }
   }
