@@ -83,6 +83,8 @@ export class PythonEnvironmentService implements vscode.Disposable {
         console.warn(
           "[Ansible] PET binary not found — environment discovery will be degraded",
         );
+        // Notifications resolve only after user interaction. Do not block
+        // activation or fallback discovery while this warning is open.
         void this._showPetWarning().catch((error: unknown) => {
           console.warn("[Ansible] Failed to show PET warning:", error);
         });
