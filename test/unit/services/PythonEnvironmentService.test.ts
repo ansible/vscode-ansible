@@ -1564,6 +1564,37 @@ describe("PythonEnvironmentService", function () {
   });
 
   describe("_checkAndPromptForSetting", function () {
+    it("continues initialization when the settings warning fails", async function () {
+      mockGetConfiguration.mockReturnValue({
+        get: vi.fn().mockReturnValue(false),
+      });
+      mockGetExtension.mockImplementation((id: string) => {
+        if (id === PYTHON_ENVS_EXTENSION_ID) {
+          return {
+            isActive: true,
+            extensionPath: "/ext/path",
+            exports: undefined,
+          };
+        }
+        if (id === "ms-python.python") {
+          return { isActive: true };
+        }
+        return undefined;
+      });
+      mockExistsSync.mockReturnValue(true);
+      const error = new Error("Warning failed");
+      mockShowWarningMessage.mockRejectedValue(error);
+      mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+      const warn = vi.spyOn(console, "warn");
+
+      expect(await service.initialize()).toBe(true);
+      expect(warn).toHaveBeenCalledWith(
+        "[Ansible] Failed to prompt for Python setting:",
+        error,
+      );
+      expect(service.isAvailable()).toBe(true);
+    });
+
     it("should enable setting when user selects Enable Setting", async function () {
       const mockConfig = {
         get: vi.fn().mockReturnValue(false),
