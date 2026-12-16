@@ -67,6 +67,24 @@ jobs:
               with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
                   print('approved=true', file=out)
           PY
+      - name: Require a configured model for the requested command
+        if: steps.check.outputs.approved == 'true'
+        env:
+          COMMAND: ${{ github.event.comment.body }}
+          CODE_FULLSEND_MODEL: ${{ vars.CODE_FULLSEND_MODEL }}
+          REVIEW_FULLSEND_MODEL: ${{ vars.REVIEW_FULLSEND_MODEL }}
+        shell: bash
+        run: |
+          case "$COMMAND" in
+            /fs-code) model="$CODE_FULLSEND_MODEL" ;;
+            /fs-review) model="$REVIEW_FULLSEND_MODEL" ;;
+            *) exit 1 ;;
+          esac
+          # Fullsend ignores malformed overrides and would use the harness default.
+          if [[ ! "$model" =~ ^[a-z0-9-]+-vertex/[A-Za-z0-9][A-Za-z0-9._/@:-]*$ ]]; then
+            echo "::error::Configure a Vertex model for this command in Actions variables."
+            exit 1
+          fi
 
   dispatch:
     needs: authorize
