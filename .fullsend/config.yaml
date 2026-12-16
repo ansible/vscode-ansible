@@ -1,6 +1,6 @@
 version: "1"
 forge: github
-kill_switch: true
+kill_switch: false
 runtime: pi
 roles: [coder, review]
 artifacts:
