@@ -62,7 +62,8 @@ export class DocsLibrary {
       for (const collectionsPath of ansibleConfig.collections_paths) {
         await this.findDocumentationInCollectionsPath(collectionsPath);
       }
-      const success = !settings.executionEnvironment.enabled || this.modules.size > 0;
+      const success =
+        !settings.executionEnvironment.enabled || this.modules.size > 0;
       if (settings.executionEnvironment.enabled && this.modules.size === 0) {
         this.connection.console.warn(
           "Execution environment enabled, but no modules were indexed.",

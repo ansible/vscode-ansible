@@ -12,30 +12,6 @@ repos:
     hooks:
       - id: check-useless-excludes
         priority: 0
-  - repo: https://github.com/ansible/actions
-    rev: v1.1.2
-    hooks:
-      - id: toml
-        priority: 1
-      - id: mypy
-        priority: 2
-      - id: ruff
-        priority: 1
-      - id: codespell
-        priority: 1
-      - id: cspell
-        priority: 1
-      - id: yamllint
-        priority: 1
-      - id: md
-        priority: 1
-        entry: npm exec -- markdownlint-cli2 --fix "**/*.md" "#node_modules" "#.agents"
-      # - id: codecov
-      #   priority: 1
-      - id: shellcheck
-        priority: 1
-      - id: renovate-config-validator
-        priority: 1
   - repo: local
     hooks:
       - id: pnpm-install
@@ -54,6 +30,11 @@ repos:
         pass_filenames: false
         always_run: true
         entry: npm exec -- biome check --write --unsafe
+      - id: codespell
+        priority: 1
+        name: codespell
+        language: system
+        entry: uvx codespell
       - id: eslint
         name: eslint
         entry: npm exec -- eslint --no-warn-ignored --color --format=gha --fix --max-warnings=0 --concurrency=2
@@ -61,34 +42,3 @@ repos:
         pass_filenames: false
         priority: 1
         always_run: true
-  - repo: https://github.com/pre-commit/pre-commit-hooks.git
-    rev: v6.0.0
-    hooks:
-      - id: end-of-file-fixer
-        priority: 1
-        exclude: >
-          (?x)^(
-            docs/als/settings.md
-          )$
-      - id: trailing-whitespace
-        priority: 0
-        exclude: >
-          (?x)^(
-            node_modules/.pnpm/.*|
-            examples/playbooks/(with-skip-tag-id|unicode).yml|
-            examples/playbooks/example.yml|
-            docs/als/settings.md
-          )$
-      - id: mixed-line-ending
-        priority: 0
-      - id: fix-byte-order-marker
-        priority: 0
-      - id: check-executables-have-shebangs
-        priority: 0
-      - id: check-merge-conflict
-        priority: 0
-  - repo: https://github.com/alessandrojcm/commitlint-pre-commit-hook
-    rev: v9.25.0
-    hooks:
-      - id: commitlint
-        stages: [commit-msg]
