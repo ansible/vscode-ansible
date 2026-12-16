@@ -1,0 +1,96 @@
+name: Fullsend manual pilot
+'on':
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  authorize:
+    if: >-
+      vars.FULLSEND_PILOT_ENABLED == 'true' &&
+      github.repository_id == '325286676' &&
+      github.repository == 'ansible/vscode-ansible' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      github.event.comment.user.type == 'User' &&
+      ((github.event.comment.body == '/fs-code' && vars.FULLSEND_CODER_ENABLED == 'true') ||
+       (github.event.comment.body == '/fs-review' && vars.FULLSEND_REVIEW_ENABLED == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      approved: ${{ steps.check.outputs.approved }}
+    steps:
+      - id: check
+        name: Verify the caller and command without checking out code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+
+          def api(path):
+              return json.loads(subprocess.check_output(
+                  ['gh', 'api', 'repos/ansible/vscode-ansible/' + path]))
+
+          def eligible(event):
+              actor = event['sender']
+              if actor['type'] != 'User' or actor['id'] != event['comment']['user']['id']:
+                  return False
+              issue = event['issue']
+              if issue['state'] != 'open':
+                  return False
+              command = event['comment']['body']
+              is_pr = 'pull_request' in issue
+              if command != ('/fs-review' if is_pr else '/fs-code'):
+                  return False
+              access = api('collaborators/' + actor['login'] + '/permission')
+              if access['role_name'] not in ('maintain', 'admin'):
+                  return False
+              live = api('issues/comments/' + str(event['comment']['id']))
+              if (live['user']['id'] != actor['id'] or live['body'] != command or
+                      live['updated_at'] != event['comment']['updated_at']):
+                  return False
+              if is_pr:
+                  pr = api('pulls/' + str(issue['number']))
+                  return ((pr['head']['repo'] or {}).get('id') == 325286676 and
+                          pr['base']['ref'] == 'main' and pr['state'] == 'open')
+              current = api('issues/' + str(issue['number']))
+              return current['state'] == 'open' and 'pull_request' not in current
+
+          if eligible(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())):
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                  print('approved=true', file=out)
+          PY
+
+  # The pinned Review publisher can submit formal approvals. Keep Review
+  # out of dispatch until an advisory-only publisher has been validated.
+  dispatch:
+    needs: authorize
+    if: >-
+      needs.authorize.outputs.approved == 'true' &&
+      vars.FULLSEND_PILOT_ENABLED == 'true' &&
+      github.event.comment.body == '/fs-code' &&
+      vars.FULLSEND_CODER_ENABLED == 'true' &&
+      vars.FULLSEND_GCP_REGION != ''
+    permissions:
+      actions: write
+      contents: write
+      id-token: write
+      issues: write
+      packages: read
+      pull-requests: write
+    uses: fullsend-ai/fullsend/.github/workflows/reusable-dispatch.yml@e52203228ec2d34aa58ca3b2a60727a29f74e981
+    with:
+      event_action: ${{ github.event.action }}
+      mint_url: https://mint.fullsend.sh
+      gcp_region: ${{ vars.FULLSEND_GCP_REGION }}
+      runner_image: ubuntu-24.04
+    secrets:
+      FULLSEND_GCP_WIF_PROVIDER: ${{ secrets.FULLSEND_GCP_WIF_PROVIDER }}
+      FULLSEND_GCP_PROJECT_ID: ${{ secrets.FULLSEND_GCP_PROJECT_ID }}
