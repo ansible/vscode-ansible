@@ -68,15 +68,13 @@ jobs:
                   print('approved=true', file=out)
           PY
 
-  # The pinned Review publisher can submit formal approvals. Keep Review
-  # out of dispatch until an advisory-only publisher has been validated.
   dispatch:
     needs: authorize
     if: >-
       needs.authorize.outputs.approved == 'true' &&
       vars.FULLSEND_PILOT_ENABLED == 'true' &&
-      github.event.comment.body == '/fs-code' &&
-      vars.FULLSEND_CODER_ENABLED == 'true' &&
+      ((github.event.comment.body == '/fs-code' && vars.FULLSEND_CODER_ENABLED == 'true') ||
+       (github.event.comment.body == '/fs-review' && vars.FULLSEND_REVIEW_ENABLED == 'true')) &&
       vars.FULLSEND_GCP_REGION != ''
     permissions:
       actions: write
