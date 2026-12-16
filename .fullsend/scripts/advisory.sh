@@ -59,6 +59,7 @@ def explanation(text, limit):
         r"(?i)atlassian\.net|\bjira\b|\b(?-i:[A-Z]{2,12})-[0-9]{3,}\b|"
         r"\.(?:internal|corp)\b|/(?:Users|home)/|-----BEGIN [^-]*PRIVATE KEY|"
         r"\b(?:authorization|password|secret|token|api[_-]?key)\s*[:=]|"
+        # cspell:ignore pousr AKIA
         r"\bBearer\s+|\b(?:gh[pousr]_|github_pat_|AIza|AKIA|ya29\.)[\w.-]+|"
         r"[A-Za-z0-9_+/=-]{48,}", text,
     ):
