@@ -1,4 +1,7 @@
 name: Fullsend manual pilot
+run-name: >-
+  ${{ (github.event.comment.body == '/fs-code' || github.event.comment.body == '/fs-review')
+      && 'Fullsend command' || 'Fullsend non-command' }}
 'on':
   issue_comment:
     types: [created]
@@ -11,6 +14,7 @@ concurrency:
     ${{ (github.event.comment.body == '/fs-code' || github.event.comment.body == '/fs-review')
         && 'fullsend-monthly-budget' || github.run_id }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   authorize:
@@ -96,6 +100,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FULLSEND_MONTHLY_BUDGET_USD: ${{ secrets.FULLSEND_MONTHLY_BUDGET_USD }}
+          # Optional JSON map of run IDs to verified USD charges for missing reports.
+          FULLSEND_RECONCILED_COSTS: ${{ secrets.FULLSEND_RECONCILED_COSTS }}
         run: python3 -I tools/check_fullsend_budget.py
 
   dispatch:

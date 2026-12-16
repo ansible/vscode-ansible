@@ -12,6 +12,7 @@ import re
 import subprocess  # noqa: S404
 import sys
 from collections import defaultdict
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -56,19 +57,82 @@ def reported_costs(comments: list[Record]) -> dict[int, list[Decimal]]:
     return costs
 
 
-def agent_started(run_id: int) -> bool:
-    """Distinguish pre-dispatch stops from missing agent reports.
+def agent_count(run_id: int) -> int:
+    """Count agent jobs across attempts, including superseded attempts.
 
     Returns:
-        Whether an agent job received a runner or started steps.
+        Number of agent jobs that received a runner or started steps.
     """
-    jobs = pages(f"actions/runs/{run_id}/jobs?per_page=100")
-    return any(
-        job["name"] in {"dispatch / Code", "dispatch / Review"}
-        and (job["runner_id"] or job["steps"])
+    jobs = pages(f"actions/runs/{run_id}/jobs?filter=all&per_page=100")
+    return sum(
+        1
         for page in jobs
         for job in page["jobs"]
+        if job["name"] in {"dispatch / Code", "dispatch / Review"}
+        and (job["runner_id"] or job["steps"])
     )
+
+
+def reconciled_cost(key: int) -> Decimal:
+    """Recover a missing cost only from a maintainer-verified charge.
+
+    Returns:
+        A positive USD amount for this run ID. Never print the secret.
+    """
+    raw = os.environ.get("FULLSEND_RECONCILED_COSTS") or "{}"
+    try:
+        charges = json.loads(raw)
+    except ValueError:
+        sys.exit("Invalid reconciliation settings.")
+    value = charges.get(str(key)) if isinstance(charges, dict) else None
+    if (
+        not isinstance(value, str)
+        or not re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,2})?", value)
+        or Decimal(value) <= 0
+    ):
+        sys.exit(
+            f"Verify the missing charge for run {key} in FULLSEND_RECONCILED_COSTS."
+        )
+    return Decimal(value)
+
+
+def run_cost(run: Record, amounts: list[Decimal], current: int) -> Decimal:
+    """Reconcile one run ID before allowing another dispatch.
+
+    Returns:
+        Verified spend for this run, including any prior attempts.
+    """
+    key = run["id"]
+    retry = run["run_attempt"] > 1
+    waiting = run["status"] in {"queued", "pending", "waiting", "requested"}
+    if key == current:
+        if amounts or (retry and agent_count(key)):
+            sys.exit("Cannot retry after an agent has started.")
+        return Decimal(0)
+    if (
+        not retry
+        and not amounts
+        and (
+            waiting
+            or run["conclusion"] == "skipped"
+            or run.get("display_title") == "Fullsend non-command"
+        )
+    ):
+        return Decimal(0)
+    if not waiting and run["status"] != "completed":
+        sys.exit(f"Hold Fullsend until run {key} is reconciled.")
+
+    # Reports identify the run, not the attempt. Multiple executions may
+    # have overwritten one another's report, so never guess their total.
+    if retry or not amounts:
+        count = agent_count(key)
+        if count == 1 and not amounts:
+            return reconciled_cost(key)
+        if count != len(amounts):
+            sys.exit(f"Unverified agent usage for Fullsend run {key}.")
+    if len(amounts) > 1:
+        sys.exit(f"Duplicate costs for Fullsend run {key}.")
+    return amounts[0] if amounts else Decimal(0)
 
 
 def total(runs: list[Record], comments: list[Record], current: int) -> Decimal:
@@ -78,22 +142,9 @@ def total(runs: list[Record], comments: list[Record], current: int) -> Decimal:
         Total reported cost in US dollars.
     """
     costs = reported_costs(comments)
-    spent = Decimal(0)
-    for run in runs:
-        key = run["id"]
-        if key == current or run["conclusion"] == "skipped":
-            continue
-        if run["status"] in {"queued", "pending", "waiting", "requested"}:
-            continue
-        amounts = costs.get(key, [])
-        if run["run_attempt"] != 1 or run["status"] != "completed":
-            sys.exit(f"Hold Fullsend until run {key} is reconciled.")
-        if not amounts and not agent_started(key):
-            continue
-        if len(amounts) != 1:
-            sys.exit(f"Missing or duplicate cost for Fullsend run {key}.")
-        spent += amounts[0]
-    return spent
+    return sum(
+        (run_cost(run, costs.get(run["id"], []), current) for run in runs), Decimal(0)
+    )
 
 
 def check_limit(spent: Decimal, amount: str) -> None:
@@ -104,22 +155,46 @@ def check_limit(spent: Decimal, amount: str) -> None:
         sys.exit("Fullsend dispatch paused. Contact a maintainer.")
 
 
+def run_history(first: datetime, last: datetime) -> list[Record]:
+    """Split inclusive UTC windows before accepting a capped GitHub result.
+
+    Returns:
+        All distinct runs in the window, or stop on an incomplete response.
+    """
+    window = f"{first:%Y-%m-%dT%H:%M:%SZ}..{last:%Y-%m-%dT%H:%M:%SZ}"
+    history = pages(
+        f"actions/workflows/fullsend.yaml/runs?created={window}&per_page=100"
+    )
+    runs = [item for page in history for item in page["workflow_runs"]]
+    expected = history[0]["total_count"]
+    if max(expected, len(runs)) >= 1000:
+        if first >= last:
+            sys.exit("Fullsend history exceeds the search limit in one second.")
+        middle = first + timedelta(seconds=int((last - first).total_seconds()) // 2)
+        runs = run_history(first, middle) + run_history(
+            middle + timedelta(seconds=1), last
+        )
+        if len(runs) < expected:
+            sys.exit("Fullsend run history is incomplete.")
+    elif len(runs) != expected:
+        sys.exit("Fullsend run history is incomplete.")
+    if len({item["id"] for item in runs}) != len(runs):
+        sys.exit("Duplicate runs in Fullsend history.")
+    return runs
+
+
 def main() -> None:
     """Read costs for this workflow's UTC creation month."""
     current = int(os.environ["GITHUB_RUN_ID"])
     run = pages(f"actions/runs/{current}")[0]
-    start = run["created_at"][:7] + "-01"
-    history = pages(
-        f"actions/workflows/fullsend.yaml/runs?created=>={start}&per_page=100",
+    first = datetime.fromisoformat(run["created_at"]).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
     )
-    runs = [item for page in history for item in page["workflow_runs"]]
-    if (
-        len(runs) >= 1000
-        or len(runs) != history[0]["total_count"]
-        or current not in {item["id"] for item in runs}
-        or len({item["id"] for item in runs}) != history[0]["total_count"]
-    ):
+    next_month = (first + timedelta(days=32)).replace(day=1)
+    runs = run_history(first, next_month - timedelta(seconds=1))
+    if current not in {item["id"] for item in runs}:
         sys.exit("Fullsend run history is incomplete.")
+    start = first.date()
     comments = [
         item
         for page in pages(f"issues/comments?since={start}T00:00:00Z&per_page=100")
