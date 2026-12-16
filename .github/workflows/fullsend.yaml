@@ -5,6 +5,13 @@ name: Fullsend manual pilot
 
 permissions: {}
 
+# Queue commands so each budget check sees the previous run's final cost.
+concurrency:
+  group: >-
+    ${{ (github.event.comment.body == '/fs-code' || github.event.comment.body == '/fs-review')
+        && 'fullsend-monthly-budget' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   authorize:
     if: >-
@@ -68,10 +75,34 @@ jobs:
                   print('approved=true', file=out)
           PY
 
-  dispatch:
+  budget:
     needs: authorize
+    if: needs.authorize.outputs.approved == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/check_fullsend_budget.py
+          sparse-checkout-cone-mode: false
+      - name: Check Fullsend usage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FULLSEND_MONTHLY_BUDGET_USD: ${{ secrets.FULLSEND_MONTHLY_BUDGET_USD }}
+        run: python3 -I tools/check_fullsend_budget.py
+
+  dispatch:
+    needs: [authorize, budget]
     if: >-
       needs.authorize.outputs.approved == 'true' &&
+      needs.budget.result == 'success' &&
       vars.FULLSEND_PILOT_ENABLED == 'true' &&
       ((github.event.comment.body == '/fs-code' && vars.FULLSEND_CODER_ENABLED == 'true') ||
        (github.event.comment.body == '/fs-review' && vars.FULLSEND_REVIEW_ENABLED == 'true')) &&
