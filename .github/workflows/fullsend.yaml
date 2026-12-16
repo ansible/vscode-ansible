@@ -58,7 +58,7 @@ jobs:
                   return False
               if is_pr:
                   pr = api('pulls/' + str(issue['number']))
-                  return ((pr['head']['repo'] or {}).get('id') == 325286676 and
+                  return (pr['base']['repo']['id'] == 325286676 and pr['head']['repo'] is not None and
                           pr['base']['ref'] == 'main' and pr['state'] == 'open')
               current = api('issues/' + str(issue['number']))
               return current['state'] == 'open' and 'pull_request' not in current
