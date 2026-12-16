@@ -8,62 +8,78 @@ import re
 import subprocess
 from pathlib import Path
 
-def stop():
-    raise SystemExit("Review unavailable. Check the validated result and target.")
+def stop(reason):
+    raise SystemExit(f"Review unavailable: {reason}")
+
+if (os.environ.get("FULLSEND_AGENT_EXIT_CODE", "0") != "0"
+        or os.environ.get("FULLSEND_AGENT_EXIT_REASON")):
+    stop("agent-incomplete")
+if not os.environ.get("FULLSEND_VALIDATED_ITERATION_DIR"):
+    stop("missing-result")
 
 root = Path(os.environ["FULLSEND_VALIDATED_ITERATION_DIR"])
 path = root / "agent-result.json"
 if not path.exists():
     path = root / "result.json"
 if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
-    stop()
+    stop("invalid-result")
 try:
     result = json.loads(path.read_bytes())
 except (ValueError, RecursionError):
-    stop()
+    stop("invalid-json")
 if not isinstance(result, dict) or result.get("repo") != "ansible/vscode-ansible":
-    stop()
+    stop("wrong-target")
 if result["repo"] != os.environ["REPO_FULL_NAME"]:
-    stop()
+    stop("wrong-target")
 number = result.get("pr_number")
 if type(number) is not int or number < 1 or str(number) != os.environ["PR_NUMBER"]:
-    stop()
+    stop("wrong-target")
+if result.get("action") == "failure":
+    stop("agent-incomplete")
 if result.get("action") not in ("approve", "request-changes", "comment", "reject"):
-    stop()
+    stop("unsupported-action")
 sha = result.get("head_sha")
 if not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{40}", sha):
-    stop()
+    stop("invalid-sha")
 findings = result.get("findings", [])
-if not isinstance(findings, list) or not os.environ.get("REVIEW_TOKEN"):
-    stop()
+if not os.environ.get("REVIEW_TOKEN"):
+    stop("missing-review-token")
+if not isinstance(findings, list):
+    stop("invalid-findings")
 
 def api(suffix="", payload=None):
     args = ["gh", "api", f"repos/ansible/vscode-ansible/pulls/{number}{suffix}"]
     if payload:
         args.extend(["--method", "POST", "--input", "-", "--silent"])
-    response = subprocess.run(
-        args, input=json.dumps(payload) if payload else None,
-        env={"PATH": os.environ["PATH"], "GH_TOKEN": os.environ["REVIEW_TOKEN"]},
-        capture_output=True, text=True, timeout=30,
-    )
-    if response.returncode:
-        stop()
-    if not payload:
-        return json.loads(response.stdout)
+    try:
+        response = subprocess.run(
+            args, input=json.dumps(payload) if payload else None,
+            env={"PATH": os.environ["PATH"], "GH_TOKEN": os.environ["REVIEW_TOKEN"]},
+            capture_output=True, text=True, timeout=30, check=True,
+        )
+        if not payload:
+            return json.loads(response.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        stop("github-api")
 
 # Render model text as fenced code blocks. Stop on signs of private material.
 def explanation(text, limit):
     if not isinstance(text, str) or not text.strip():
-        stop()
+        stop("missing-text")
     if re.search(
         r"(?i)atlassian\.net|\bjira\b|\b(?-i:[A-Z]{2,12})-[0-9]{3,}\b|"
         r"\.(?:internal|corp)\b|/(?:Users|home)/|-----BEGIN [^-]*PRIVATE KEY|"
         r"\b(?:authorization|password|secret|token|api[_-]?key)\s*[:=]|"
         # cspell:ignore pousr AKIA
         r"\bBearer\s+|\b(?:gh[pousr]_|github_pat_|AIza|AKIA|ya29\.)[\w.-]+|"
-        r"[A-Za-z0-9_+/=-]{48,}", text,
+        r"\[REDACTED\b", text,
     ):
-        stop()
+        stop("unsafe-text")
+    # Only exempt exact public PR paths from the opaque-string heuristic.
+    # Check all other private-content patterns against the original text.
+    for word in re.findall(r"[A-Za-z0-9_+./=-]{48,}", text):
+        if re.search(r"[A-Za-z0-9_+/=-]{48,}", word) and word not in public_paths:
+            stop("unsafe-text")
     value = text.strip().replace("@", "＠")
     if len(value) > limit:
         value = value[:limit] + "…"
@@ -72,18 +88,20 @@ def explanation(text, limit):
 
 changes = api("/files?per_page=100")
 files = {entry["filename"] for entry in changes}
+public_paths = {name for name in files if "/" in name and
+                re.fullmatch(r"[a-zA-Z0-9_./-]{1,240}", name)}
 lines = [f"**Fullsend AI review** for `{sha}`", "", explanation(result.get("body"), 2400), ""]
 if not findings:
     lines.append("No findings reported.")
 for item in findings[:20]:
     if not isinstance(item, dict):
-        stop()
+        stop("invalid-finding")
     severity = item.get("severity")
     category = item.get("category")
     if severity not in ("critical", "high", "medium", "low", "info"):
-        stop()
+        stop("invalid-finding")
     if not isinstance(category, str) or not re.fullmatch("[a-z-]{1,64}", category):
-        stop()
+        stop("invalid-finding")
     name = item.get("file")
     location = ""
     if isinstance(name, str) and name in files and re.fullmatch(r"[a-zA-Z0-9_./-]{1,240}", name):
@@ -98,14 +116,19 @@ if len(findings) > 20:
     lines.append(f"Showing 20 of {len(findings)} findings.")
 
 pr = api()
+base_repo = pr["base"]["repo"]
+head_id = (pr["head"]["repo"] or {}).get("id")
 if (pr["state"] != "open" or pr["base"]["ref"] != "main"
-        or (pr["head"]["repo"] or {}).get("id") != 325286676
+        or base_repo["full_name"] != result["repo"] or base_repo["id"] != 325286676
+        or not head_id
         or pr["head"]["sha"] != sha):
-    stop()
+    stop("stale-target")
 risk = result.get("risk_assessment") or {}
+if not isinstance(risk, dict):
+    stop("invalid-risk")
 protected = (".github/", ".fullsend/", ".pre-commit", "AGENTS.md", "CODEOWNERS")
 may_approve = (
-    result["action"] == "approve" and not findings
+    head_id == base_repo["id"] and result["action"] == "approve" and not findings
     and not result.get("risk_gated") and not result.get("dispositions")
     and risk.get("level") == "low" and risk.get("score") == 1 and "degraded" not in risk
     and pr.get("draft") is False and 0 < len(files) == pr.get("changed_files")

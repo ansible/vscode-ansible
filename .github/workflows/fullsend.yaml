@@ -9,7 +9,6 @@ jobs:
   authorize:
     if: >-
       vars.FULLSEND_PILOT_ENABLED == 'true' &&
-      github.repository_id == '325286676' &&
       github.repository == 'ansible/vscode-ansible' &&
       github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 &&
@@ -58,7 +57,8 @@ jobs:
                   return False
               if is_pr:
                   pr = api('pulls/' + str(issue['number']))
-                  return ((pr['head']['repo'] or {}).get('id') == 325286676 and
+                  return (pr['base']['repo']['id'] == event['repository']['id'] and
+                          pr['head']['repo'] is not None and
                           pr['base']['ref'] == 'main' and pr['state'] == 'open')
               current = api('issues/' + str(issue['number']))
               return current['state'] == 'open' and 'pull_request' not in current
