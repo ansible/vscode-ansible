@@ -225,6 +225,14 @@ export class ExecutionEnvironment {
       this.connection.console.log(
         `Copied plugin paths by ExecutionEnvironment service: \n collections_paths: ${ansibleConfig.collections_paths.join(", ")} \n module_locations: ${ansibleConfig.module_locations.join(", ")}`,
       );
+      if (
+        ansibleConfig.collections_paths.length === 0 &&
+        ansibleConfig.module_locations.length === 0
+      ) {
+        this.connection.console.warn(
+          `Execution environment fetchPluginDocs produced no output paths for image '${this._container_image}'.`,
+        );
+      }
       // plugin cache successfully created
       fs.closeSync(
         fs.openSync(path.join(hostCacheBasePath, this.successFileMarker), "w+"),
