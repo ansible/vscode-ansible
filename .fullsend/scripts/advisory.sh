@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish only a comment tied to the current commit. Omit model prose.
+# Publish a commit-specific review. Only clean, low-risk changes can be approved.
 set -euo pipefail
 python3 -I - <<'PY'
 import json
@@ -51,9 +51,27 @@ def api(suffix="", payload=None):
     if not payload:
         return json.loads(response.stdout)
 
-# Use only paths confirmed by GitHub and categories from the pinned schema.
-files = {entry["filename"] for entry in api("/files?per_page=100")} if findings else set()
-lines = [f"**Fullsend advisory** for `{sha}`", "", "Human review required.", ""]
+# Render model text as fenced code blocks. Stop on signs of private material.
+def explanation(text, limit):
+    if not isinstance(text, str) or not text.strip():
+        stop()
+    if re.search(
+        r"(?i)atlassian\.net|\bjira\b|\b(?-i:[A-Z]{2,12})-[0-9]{3,}\b|"
+        r"\.(?:internal|corp)\b|/(?:Users|home)/|-----BEGIN [^-]*PRIVATE KEY|"
+        r"\b(?:authorization|password|secret|token|api[_-]?key)\s*[:=]|"
+        r"\bBearer\s+|\b(?:gh[pousr]_|github_pat_|AIza|AKIA|ya29\.)[\w.-]+|"
+        r"[A-Za-z0-9_+/=-]{48,}", text,
+    ):
+        stop()
+    value = text.strip().replace("@", "＠")
+    if len(value) > limit:
+        value = value[:limit] + "…"
+    fence = "~" * max(3, 1 + max(map(len, re.findall(r"~+", value)), default=0))
+    return f"{fence}\n{value}\n{fence}"
+
+changes = api("/files?per_page=100")
+files = {entry["filename"] for entry in changes}
+lines = [f"**Fullsend AI review** for `{sha}`", "", explanation(result.get("body"), 2400), ""]
 if not findings:
     lines.append("No findings reported.")
 for item in findings[:20]:
@@ -72,6 +90,9 @@ for item in findings[:20]:
         offset = f":{line}" if type(line) is int and 0 < line < 1000000 else ""
         location = f" in `{name}{offset}`"
     lines.append(f"- **{severity}** — {category.replace('-', ' ')}{location}")
+    lines.extend(["", explanation(item.get("description"), 1000), ""])
+    if item.get("remediation"):
+        lines.extend(["Suggested fix", "", explanation(item["remediation"], 600), ""])
 if len(findings) > 20:
     lines.append(f"Showing 20 of {len(findings)} findings.")
 
@@ -80,5 +101,17 @@ if (pr["state"] != "open" or pr["base"]["ref"] != "main"
         or (pr["head"]["repo"] or {}).get("id") != 325286676
         or pr["head"]["sha"] != sha):
     stop()
-api("/reviews", {"event": "COMMENT", "commit_id": sha, "body": "\n".join(lines)})
+risk = result.get("risk_assessment") or {}
+protected = (".github/", ".fullsend/", ".pre-commit", "AGENTS.md", "CODEOWNERS")
+may_approve = (
+    result["action"] == "approve" and not findings
+    and not result.get("risk_gated") and not result.get("dispositions")
+    and risk.get("level") == "low" and risk.get("score") == 1 and "degraded" not in risk
+    and pr.get("draft") is False and 0 < len(files) == pr.get("changed_files")
+    and not any(entry.get(key, "").startswith(protected)
+                for entry in changes for key in ("filename", "previous_filename"))
+)
+event = "APPROVE" if may_approve else "COMMENT"
+lines.append("A human code owner must still review this change.")
+api("/reviews", {"event": event, "commit_id": sha, "body": "\n".join(lines)})
 PY
