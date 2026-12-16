@@ -98,15 +98,16 @@ if len(findings) > 20:
     lines.append(f"Showing 20 of {len(findings)} findings.")
 
 pr = api()
+base_repo = pr["base"]["repo"]
 head_id = (pr["head"]["repo"] or {}).get("id")
 if (pr["state"] != "open" or pr["base"]["ref"] != "main"
-        or pr["base"]["repo"]["id"] != 325286676 or not head_id
+        or base_repo["full_name"] != result["repo"] or not head_id
         or pr["head"]["sha"] != sha):
     stop()
 risk = result.get("risk_assessment") or {}
 protected = (".github/", ".fullsend/", ".pre-commit", "AGENTS.md", "CODEOWNERS")
 may_approve = (
-    head_id == 325286676 and result["action"] == "approve" and not findings
+    head_id == base_repo["id"] and result["action"] == "approve" and not findings
     and not result.get("risk_gated") and not result.get("dispositions")
     and risk.get("level") == "low" and risk.get("score") == 1 and "degraded" not in risk
     and pr.get("draft") is False and 0 < len(files) == pr.get("changed_files")

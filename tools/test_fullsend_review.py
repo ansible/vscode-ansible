@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "ansible/vscode-ansible"
-BASE = 325286676
+BASE = 456
 SHA = "a" * 40
 
 
@@ -42,7 +42,15 @@ esac
         comment = {"id": 1, "body": "/fs-review", "user": actor, "updated_at": "now"}
         issue = {"number": 2, "state": "open", "pull_request": {}}
         self.write("comment", comment)
-        self.write("event", {"sender": actor, "comment": comment, "issue": issue})
+        self.write(
+            "event",
+            {
+                "sender": actor,
+                "comment": comment,
+                "issue": issue,
+                "repository": {"id": BASE},
+            },
+        )
         self.write("access", {"role_name": "maintain"})
         self.write(
             "agent-result.json",
@@ -60,7 +68,9 @@ esac
         """Store a JSON fixture."""
         (self.root / name).write_text(json.dumps(value))
 
-    def target(self, repo: int | None, sha: str = SHA) -> None:
+    def target(
+        self, repo: int | None, sha: str = SHA, *, base: int = BASE, name: str = REPO
+    ) -> None:
         """Set the live pull request head."""
         self.write(
             "pr",
@@ -68,7 +78,7 @@ esac
                 "state": "open",
                 "draft": False,
                 "changed_files": 1,
-                "base": {"repo": {"id": BASE}, "ref": "main"},
+                "base": {"repo": {"id": base, "full_name": name}, "ref": "main"},
                 "head": {"repo": {"id": repo} if repo else None, "sha": sha},
             },
         )
@@ -133,4 +143,10 @@ esac
         assert not self.authorized()
         assert self.publish() is None
         self.target(123, "b" * 40)
+        assert self.publish() is None
+
+    def test_wrong_target(self) -> None:
+        """Reject an unexpected target even when its source and target IDs match."""
+        self.target(789, base=789, name="example/other")
+        assert not self.authorized()
         assert self.publish() is None
