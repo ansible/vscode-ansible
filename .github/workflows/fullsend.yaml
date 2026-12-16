@@ -76,6 +76,7 @@ jobs:
       needs.authorize.outputs.approved == 'true' &&
       vars.FULLSEND_PILOT_ENABLED == 'true' &&
       github.event.comment.body == '/fs-code' &&
+      vars.FULLSEND_PILOT_ISSUE == format('{0}', github.event.issue.number) &&
       vars.FULLSEND_CODER_ENABLED == 'true' &&
       vars.FULLSEND_GCP_REGION != ''
     permissions:

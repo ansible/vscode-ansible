@@ -1,8 +1,8 @@
 version: "1"
 forge: github
-kill_switch: true
+kill_switch: false
 runtime: pi
-roles: [coder, review]
+roles: [coder]
 artifacts:
   content: none
 progress:
@@ -28,7 +28,7 @@ agents:
         sandbox: { TIMEOUT_SECONDS: "1800" }
   - name: review
     source: https://raw.githubusercontent.com/fullsend-ai/agents/2bef15b529fdc7278c4c54333c5073bb4b650675/harness/review.yaml#sha256=2504027fd2f61d68d3c208027f96b28a96456a2e24a295724a6840ad0b587653
-    enabled: true
+    enabled: false
     model: google-vertex/gemini-3.5-flash-lite
     effort: medium
     harness:
