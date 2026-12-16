@@ -1,0 +1,49 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PROJECT_ROOT } from "@test/setup";
+import { describe, expect, it } from "vitest";
+import { parseDocument, isMap } from "yaml";
+
+const workflow = parseDocument(
+  readFileSync(join(PROJECT_ROOT, ".github/workflows/fullsend.yaml"), "utf8"),
+);
+
+describe("Fullsend caller", () => {
+  it("authorizes new comments through a pinned read-only workflow", () => {
+    expect(workflow.errors).toEqual([]);
+    const trigger = workflow.get("on");
+    expect(isMap(trigger) && trigger.toJSON()).toEqual({
+      issue_comment: { types: ["created"] },
+    });
+    expect(workflow.getIn(["jobs", "authorize", "uses"])).toMatch(
+      /^ansible\/team-devtools\/\.github\/workflows\/fullsend-authorize\.yml@[a-f0-9]{40}$/,
+    );
+    expect(workflow.hasIn(["jobs", "authorize", "secrets"])).toBe(false);
+    const permissions = workflow.getIn(["jobs", "authorize", "permissions"]);
+    expect(isMap(permissions) && permissions.toJSON()).toEqual({
+      contents: "read",
+      issues: "read",
+      "pull-requests": "read",
+    });
+  });
+
+  it("requires an authorized command and preserves local stop controls", () => {
+    expect(workflow.getIn(["jobs", "dispatch", "needs"])).toBe("authorize");
+    const condition = workflow.getIn(["jobs", "dispatch", "if"]);
+    for (const guard of [
+      "needs.authorize.result == 'success'",
+      "vars.FULLSEND_ENABLED == 'true'",
+      "vars.FULLSEND_CODER_ENABLED == 'true'",
+      "vars.FULLSEND_REVIEW_ENABLED == 'true'",
+      "needs.authorize.outputs.mode == 'code'",
+      "needs.authorize.outputs.mode == 'review'",
+      "needs.authorize.outputs.mode == 'fork-comment'",
+      "needs.authorize.outputs.head_sha != ''",
+    ]) {
+      expect(condition).toContain(guard);
+    }
+    expect(workflow.getIn(["jobs", "dispatch", "uses"])).toMatch(
+      /^fullsend-ai\/fullsend\/\.github\/workflows\/reusable-dispatch\.yml@[a-f0-9]{40}$/,
+    );
+  });
+});
