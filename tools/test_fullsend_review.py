@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "ansible/vscode-ansible"
-BASE = 456
+BASE = 325286676
 SHA = "a" * 40
 
 
@@ -31,13 +31,15 @@ case "$2" in
   */permission) cat access ;;
   */comments/1) cat comment ;;
   */pulls/2) cat pr ;;
-  */files*) echo '[{"filename":"src/example.ts"}]' ;;
+  */files*) cat files ;;
   */reviews) cat > review ;;
   *) exit 1 ;;
 esac
 """,
         )
         gh.chmod(0o700)
+        self.write("files", [{"filename": "src/example.ts"}])
+        self.agent_env: dict[str, str] = {}
         actor = {"type": "User", "login": "example", "id": 3}
         comment = {"id": 1, "body": "/fs-review", "user": actor, "updated_at": "now"}
         issue = {"number": 2, "state": "open", "pull_request": {}}
@@ -85,10 +87,12 @@ esac
 
     def run_script(self, script: str) -> int:
         """Run the trusted script with only fixture data."""
-        return subprocess.run(
+        result = subprocess.run(
             ["/bin/bash", "-e", "-c", script],
             cwd=self.root,
             check=False,
+            capture_output=True,
+            text=True,
             env={
                 "PATH": f"{self.root}:{os.environ['PATH']}",
                 "GITHUB_EVENT_PATH": "event",
@@ -97,8 +101,11 @@ esac
                 "REPO_FULL_NAME": REPO,
                 "PR_NUMBER": "2",
                 "REVIEW_TOKEN": "offline",
+                **self.agent_env,
             },
-        ).returncode
+        )
+        self.diagnostic = result.stderr.strip()
+        return result.returncode
 
     def authorized(self) -> bool:
         """Run the workflow's inline authorization step."""
@@ -144,9 +151,89 @@ esac
         assert self.publish() is None
         self.target(123, "b" * 40)
         assert self.publish() is None
+        assert self.diagnostic == "Review unavailable: stale-target"
 
     def test_wrong_target(self) -> None:
         """Reject an unexpected target even when its source and target IDs match."""
         self.target(789, base=789, name="example/other")
         assert not self.authorized()
         assert self.publish() is None
+
+    def change_result(self, **fields: object) -> None:
+        """Update the validated result fixture."""
+        path = self.root / "agent-result.json"
+        self.write(path.name, {**json.loads(path.read_text()), **fields})
+
+    def test_public_path(self) -> None:
+        """A verified changed filename can appear in an explanation."""
+        self.target(BASE)
+        path = "packages/ansible-language-server/src/services/executionEnvironment.ts"
+        self.write("files", [{"filename": path}])
+        self.change_result(
+            action="comment", body=f"Review `{path}` for error handling."
+        )
+        assert self.publish() == "COMMENT"
+        assert path in (self.root / "review").read_text()
+
+    def test_incomplete_agent(self) -> None:
+        """Never publish a partial result even if it contains an approval."""
+        self.target(BASE)
+        for key, value in (
+            ("FULLSEND_AGENT_EXIT_CODE", "1"),
+            ("FULLSEND_AGENT_EXIT_REASON", "error_max_turns"),
+        ):
+            self.agent_env = {key: value}
+            assert self.publish() is None
+            assert self.diagnostic == "Review unavailable: agent-incomplete"
+        self.agent_env = {}
+        self.change_result(action="failure", reason="unpublished details")
+        assert self.publish() is None
+        assert self.diagnostic == "Review unavailable: agent-incomplete"
+
+    def test_private_or_unverified_text(self) -> None:
+        """Refuse unsafe content without echoing it to the workflow log."""
+        self.target(BASE)
+        for text in (
+            "x" * 60,
+            "unverified/" + "a" * 52 + ".ts",
+            "password: private example",
+            "[REDACTED]",
+            "https://example.internal",
+        ):
+            self.change_result(body=text)
+            assert self.publish() is None
+            assert self.diagnostic == "Review unavailable: unsafe-text"
+
+    def test_invalid_output(self) -> None:
+        """Reject unsupported actions and mismatched review targets."""
+        self.target(BASE)
+        self.change_result(action="unexpected")
+        assert self.publish() is None
+        assert self.diagnostic == "Review unavailable: unsupported-action"
+        self.change_result(action="comment", pr_number=3)
+        assert self.publish() is None
+        assert self.diagnostic == "Review unavailable: wrong-target"
+        self.change_result(pr_number=2, repo="example/other")
+        assert self.publish() is None
+        assert self.diagnostic == "Review unavailable: wrong-target"
+
+    def test_sensitive_finding(self) -> None:
+        """Do not render private material within a suggested fix."""
+        self.target(BASE)
+        finding = {
+            "severity": "high",
+            "category": "missing-test",
+            "file": "src/example.ts",
+            "description": "Add a regression test.",
+            "remediation": "https://example.internal",
+        }
+        self.change_result(action="request-changes", findings=[finding])
+        assert self.publish() is None
+        assert self.diagnostic == "Review unavailable: unsafe-text"
+
+    def test_invalid_response(self) -> None:
+        """A failed API read cannot cause a review or leak the response."""
+        self.target(BASE)
+        (self.root / "files").write_text("invalid response")
+        assert self.publish() is None
+        assert self.diagnostic == "Review unavailable: github-api"
