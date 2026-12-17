@@ -29,6 +29,10 @@ agents:
     source: https://raw.githubusercontent.com/fullsend-ai/agents/2bef15b529fdc7278c4c54333c5073bb4b650675/harness/review.yaml#sha256=2504027fd2f61d68d3c208027f96b28a96456a2e24a295724a6840ad0b587653
     enabled: true
     effort: medium
+    # Named overrides take precedence over the reviewers' own model defaults.
+    subagents:
+      correctness: anthropic-vertex/claude-sonnet-4-6
+      challenger: anthropic-vertex/claude-sonnet-4-6
     harness:
       post_script: scripts/advisory.sh
       allow_runtime_fetch: false

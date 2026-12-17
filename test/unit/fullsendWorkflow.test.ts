@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROJECT_ROOT } from "@test/setup";
 import { describe, expect, it } from "vitest";
-import { parseDocument, isMap } from "yaml";
+import { parseDocument, isMap, isSeq } from "yaml";
 
 const workflow = parseDocument(
   readFileSync(join(PROJECT_ROOT, ".github/workflows/fullsend.yaml"), "utf8"),
@@ -45,5 +45,25 @@ describe("Fullsend caller", () => {
     expect(workflow.getIn(["jobs", "dispatch", "uses"])).toMatch(
       /^fullsend-ai\/fullsend\/\.github\/workflows\/reusable-dispatch\.yml@[a-f0-9]{40}$/,
     );
+  });
+});
+
+describe("Fullsend review models", () => {
+  it("overrides the two Opus reviewers without pinning the parent model", () => {
+    const config = parseDocument(
+      readFileSync(join(PROJECT_ROOT, ".fullsend/config.yaml"), "utf8"),
+    );
+    const agents = config.get("agents");
+    if (!isSeq(agents)) throw new Error("Missing agent list");
+    const review = agents.items.find(
+      (agent) => isMap(agent) && agent.get("name") === "review",
+    );
+    if (!isMap(review)) throw new Error("Missing review agent");
+    expect(review.has("model")).toBe(false);
+    const subagents = review.get("subagents");
+    if (!isMap(subagents)) throw new Error("Missing review model overrides");
+    for (const name of ["correctness", "challenger"]) {
+      expect(subagents.get(name)).toMatch(/^anthropic-vertex\/claude-sonnet-/);
+    }
   });
 });
