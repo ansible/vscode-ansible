@@ -175,6 +175,10 @@ jobs:
           fetch-tags: true # needed for dynamic versioning
           show-progress: false
 
+      - name: Test the review publisher
+        if: matrix.name == 'test (linux)'
+        run: python3 -m unittest -v tools/test_review_publisher.py
+
       # # We want to lint as early as possible, even before running setup action
       # # and stop if it fails to save compute resources.
       # - name: Install uv (cache)
