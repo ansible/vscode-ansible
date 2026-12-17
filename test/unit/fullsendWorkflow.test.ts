@@ -64,6 +64,7 @@ describe("Fullsend agent configuration", () => {
     );
     if (!isMap(fix)) throw new Error("Missing fix agent");
     expect(fix.get("enabled")).toBe(true);
+    expect(fix.getIn(["harness", "validation_loop", "max_iterations"])).toBe(1);
     expect(fix.has("model")).toBe(false);
     expect(fix.get("source")).toMatch(
       /\/harness\/fix\.yaml#sha256=[a-f0-9]{64}$/,
