@@ -47,6 +47,9 @@ agents:
     enabled: true
     effort: medium
     harness:
+      # Fullsend retains only the final checkout for publication.
+      validation_loop:
+        max_iterations: 1
       allow_runtime_fetch: false
       env:
         runner: { GITHUB_SIGNED_COMMITS: "true" }
