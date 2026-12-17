@@ -1271,11 +1271,13 @@ const startClient = async (
     let docsReady = newDocsReadyGate();
     let docsLibraryIsReady = false;
     client.onNotification(
-      new NotificationType("ansible/docsLibraryReady"),
-      () => {
-        docsLibraryIsReady = true;
-        docsReady.resolve();
-      },
+      new NotificationType<DocsLibraryReadyParams>("ansible/docsLibraryReady"),
+      makeDocsLibraryReadyHandler({
+        resolve: () => docsReady.resolve(),
+        setReady: () => {
+          docsLibraryIsReady = true;
+        },
+      }),
     );
     context.subscriptions.push(
       workspace.onDidChangeConfiguration((e) => {
@@ -1615,6 +1617,31 @@ export function makeConfigurationMiddleware(
       );
       return result;
     })();
+  };
+}
+
+/**
+ * Payload sent with the `ansible/docsLibraryReady` notification.
+ */
+export interface DocsLibraryReadyParams {
+  success: boolean;
+  modulesCount: number;
+}
+
+/**
+ * Returns a notification handler for `ansible/docsLibraryReady`.
+ * Resolves the docs-ready gate only when `payload.success` is not `false`.
+ * Exported for unit-testing.
+ */
+export function makeDocsLibraryReadyHandler(state: {
+  resolve: () => void;
+  setReady: () => void;
+}): (payload: DocsLibraryReadyParams) => void {
+  return (payload: DocsLibraryReadyParams) => {
+    if (payload.success !== false) {
+      state.setReady();
+      state.resolve();
+    }
   };
 }
 
