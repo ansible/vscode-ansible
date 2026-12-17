@@ -49,7 +49,7 @@ describe("Fullsend caller", () => {
 });
 
 describe("Fullsend review models", () => {
-  it("overrides the two Opus reviewers without pinning the parent model", () => {
+  it("overrides the Opus reviewers without pinning the parent model", () => {
     const config = parseDocument(
       readFileSync(join(PROJECT_ROOT, ".fullsend/config.yaml"), "utf8"),
     );
@@ -62,7 +62,7 @@ describe("Fullsend review models", () => {
     expect(review.has("model")).toBe(false);
     const subagents = review.get("subagents");
     if (!isMap(subagents)) throw new Error("Missing review model overrides");
-    for (const name of ["correctness", "challenger"]) {
+    for (const name of ["correctness", "challenger", "security"]) {
       expect(subagents.get(name)).toMatch(/^anthropic-vertex\/claude-sonnet-/);
     }
   });
