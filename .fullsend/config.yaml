@@ -43,7 +43,13 @@ agents:
     effort: low
     enabled: false
   - name: fix
-    enabled: false
+    source: https://raw.githubusercontent.com/fullsend-ai/agents/2bef15b529fdc7278c4c54333c5073bb4b650675/harness/fix.yaml#sha256=db09b72c3f96413753890b764ebbe89fec9fd3e89d4361d954bde7252dc60a8c
+    enabled: true
+    effort: medium
+    harness:
+      allow_runtime_fetch: false
+      env:
+        runner: { GITHUB_SIGNED_COMMITS: "true" }
   - name: retro
     enabled: false
   - name: prioritize

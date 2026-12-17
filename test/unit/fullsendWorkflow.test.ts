@@ -34,6 +34,10 @@ describe("Fullsend caller", () => {
       "needs.authorize.result == 'success'",
       "vars.FULLSEND_ENABLED == 'true'",
       "vars.FULLSEND_CODER_ENABLED == 'true'",
+      "vars.FULLSEND_FIX_ENABLED == 'true'",
+      "vars.FIX_FULLSEND_MODEL != ''",
+      "startsWith(github.event.comment.body, '/fs-fix ')",
+      "needs.authorize.outputs.mode == 'fix'",
       "vars.FULLSEND_REVIEW_ENABLED == 'true'",
       "needs.authorize.outputs.mode == 'code'",
       "needs.authorize.outputs.mode == 'review'",
@@ -48,7 +52,28 @@ describe("Fullsend caller", () => {
   });
 });
 
-describe("Fullsend review models", () => {
+describe("Fullsend agent configuration", () => {
+  it("pins Fix and uses signed commits with a repository-selected model", () => {
+    const config = parseDocument(
+      readFileSync(join(PROJECT_ROOT, ".fullsend/config.yaml"), "utf8"),
+    );
+    const agents = config.get("agents");
+    if (!isSeq(agents)) throw new Error("Missing agent list");
+    const fix = agents.items.find(
+      (agent) => isMap(agent) && agent.get("name") === "fix",
+    );
+    if (!isMap(fix)) throw new Error("Missing fix agent");
+    expect(fix.get("enabled")).toBe(true);
+    expect(fix.has("model")).toBe(false);
+    expect(fix.get("source")).toMatch(
+      /\/harness\/fix\.yaml#sha256=[a-f0-9]{64}$/,
+    );
+    expect(fix.getIn(["harness", "allow_runtime_fetch"])).toBe(false);
+    expect(
+      fix.getIn(["harness", "env", "runner", "GITHUB_SIGNED_COMMITS"]),
+    ).toBe("true");
+  });
+
   it("overrides the Opus reviewers without pinning the parent model", () => {
     const config = parseDocument(
       readFileSync(join(PROJECT_ROOT, ".fullsend/config.yaml"), "utf8"),

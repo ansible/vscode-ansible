@@ -11,7 +11,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
-    uses: ansible/team-devtools/.github/workflows/fullsend-authorize.yml@5f127ce166face9c3b2806e762615a7a68448c69
+    uses: ansible/team-devtools/.github/workflows/fullsend-authorize.yml@375d4608ee0eecb19b2cf36415bf1f92de1928dc
 
   dispatch:
     needs: authorize
@@ -23,6 +23,11 @@ jobs:
       ((needs.authorize.outputs.mode == 'code' &&
         github.event.comment.body == '/fs-code' &&
         vars.FULLSEND_CODER_ENABLED == 'true') ||
+       (needs.authorize.outputs.mode == 'fix' &&
+        needs.authorize.outputs.head_sha != '' &&
+        startsWith(github.event.comment.body, '/fs-fix ') &&
+        vars.FULLSEND_FIX_ENABLED == 'true' &&
+        vars.FIX_FULLSEND_MODEL != '') ||
        ((needs.authorize.outputs.mode == 'review' || needs.authorize.outputs.mode == 'fork-comment') &&
         needs.authorize.outputs.head_sha != '' &&
         github.event.comment.body == '/fs-review' &&
