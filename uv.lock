@@ -2108,6 +2108,7 @@ wheels = [
 
 [[package]]
 name = "vscode-ansible"
+version = "0.0.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
