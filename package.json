@@ -263,7 +263,7 @@
           },
           "ansible.python.interpreterPath": {
             "default": "",
-            "markdownDescription": "Path to the Python interpreter executable. Particularly important if you are using a Python virtual environment. Leave blank to use Python from PATH.",
+            "markdownDescription": "Optional override for the Python interpreter used by Ansible commands and the language server. **Leave blank** and use the status bar or **Ansible: Select Python Environment** so interpreter choice is owned by the Python extension (not written into workspace settings). Supports `~`, `${workspaceFolder}`, and relative paths — prefer **User** scope for per-machine overrides. Does not apply when **Activation Script** is set.",
             "order": 0,
             "scope": "machine-overridable",
             "type": "string"
@@ -297,17 +297,24 @@
       },
       {
         "properties": {
+          "ansible.completion.enabled": {
+            "default": true,
+            "markdownDescription": "Enables completion suggestions for Ansible files. If disabled, no completion items are offered by this extension.",
+            "order": 0,
+            "scope": "resource",
+            "type": "boolean"
+          },
           "ansible.completion.provideModuleOptionAliases": {
             "default": true,
-            "markdownDescription": "Toggle alias provider when completing module options.",
-            "order": 1,
+            "markdownDescription": "Toggle alias provider when completing module options. Requires `#ansible.completion.enabled#` to be enabled.",
+            "order": 2,
             "scope": "resource",
             "type": "boolean"
           },
           "ansible.completion.provideRedirectModules": {
             "default": true,
-            "markdownDescription": "Toggle redirected module provider when completing modules.",
-            "order": 0,
+            "markdownDescription": "Toggle redirected module provider when completing modules. Requires `#ansible.completion.enabled#` to be enabled.",
+            "order": 1,
             "scope": "resource",
             "type": "boolean"
           }
@@ -996,6 +1003,15 @@
       },
       {
         "fileMatch": [
+          "tasks/**/*.yml",
+          "tasks/**/*.yaml",
+          "handlers/**/*.yml",
+          "handlers/**/*.yaml"
+        ],
+        "url": "https://raw.githubusercontent.com/ansible/ansible-lint/main/src/ansiblelint/schemas/tasks.json"
+      },
+      {
+        "fileMatch": [
           "playbooks/vars/*.yml",
           "playbooks/vars/*.yaml",
           "vars/*.yml",
@@ -1064,9 +1080,8 @@
   "dependencies": {
     "@ansible/ansible-language-server": "workspace:^",
     "@ansible/ansible-mcp-server": "workspace:^",
-    "@google/genai": "^2.10.0",
+    "@google/genai": "^3.0.0",
     "@highlightjs/vue-plugin": "2.1.0",
-    "@primeuix/themes": "^2.0.3",
     "@redhat-developer/vscode-redhat-telemetry": "^0.10.2",
     "@vscode-elements/elements": "^2.5.1",
     "@vscode/codicons": "^0.0.45",
@@ -1074,12 +1089,11 @@
     "highlight.js": "^11.11.1",
     "js-yaml": "^5.2.2",
     "marked": "^18.0.5",
-    "minimatch": "^10.2.5",
-    "primevue": "4.5.5",
+    "minimatch": "^11.0.1",
     "semver": "^7.8.5",
     "uuid": "^14.0.1",
     "vite": "^8.1.0",
-    "vscode-languageclient": "^10.0.1",
+    "vscode-languageclient": "^11.0.0",
     "vscode-uri": "^3.1.0",
     "vue": "^3.5.39",
     "yaml": "^2.8.3"
@@ -1094,7 +1108,7 @@
     "@types/jsdom": "^30.0.0",
     "@types/lodash": "^4.17.24",
     "@types/mocha": "^10.0.10",
-    "@types/node": "^24.13.2",
+    "@types/node": "^26.0.0",
     "@types/semver": "^7.7.1",
     "@types/sinon": "^22.0.0",
     "@types/vscode": "^1.91.0",
@@ -1103,11 +1117,11 @@
     "@typescript-eslint/parser": "^8.62.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@vitejs/plugin-vue": "^6.0.5",
-    "@vitest/coverage-v8": "^5.0.0",
-    "@vitest/ui": "^5.0.0",
+    "@vitest/coverage-v8": "5.1.1",
+    "@vitest/ui": "5.1.1",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
-    "@vscode/vsce": "^4.0.0",
+    "@vscode/vsce": "^4.1.0",
     "@vue/test-utils": "^2.4.11",
     "@wdio/cli": "^10.0.0",
     "@wdio/globals": "^10.0.0",
@@ -1117,7 +1131,7 @@
     "c8": "^12.0.0",
     "cspell-cli": "^10.0.1",
     "cypress-multi-reporters": "^2.0.5",
-    "electron": "^44.0.0",
+    "electron": "^45.0.0",
     "esbuild": "^0.28.1",
     "eslint": "^10.5.0",
     "eslint-config-prettier": "^10.1.8",
@@ -1129,13 +1143,13 @@
     "eslint-plugin-sonarjs": "^4.1.0",
     "express": "^5.2.1",
     "find-process": "^2.1.1",
-    "glob": "^13.0.6",
+    "glob": "^14.0.2",
     "globals": "^17.7.0",
     "ini": "^7.0.0",
-    "jsdom": "^30.0.0",
+    "jsdom": "^31.0.0",
     "knip": "^6.20.0",
     "lodash": "^4.18.1",
-    "markdownlint-cli2": "^0.23.0",
+    "markdownlint-cli2": "^0.24.0",
     "mocha-junit-reporter": "^2.2.1",
     "mocha-multi-reporters": "^1.5.1",
     "ovsx": "^1.0.2",
@@ -1148,8 +1162,8 @@
     "tsx": "^4.22.4",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.62.0",
-    "vitest": "^5.0.0",
-    "vscode-jsonrpc": "^9.0.0",
+    "vitest": "5.1.1",
+    "vscode-jsonrpc": "^10.0.0",
     "vscode-languageserver-protocol": "^3.18.1",
     "vue-tsc": "^3.3.5",
     "wdio-vscode-service": "^8.0.0",
@@ -1179,7 +1193,7 @@
   "license": "MIT",
   "main": "./dist/extension/extension.js",
   "name": "ansible",
-  "packageManager": "pnpm@12.14.0",
+  "packageManager": "pnpm@12.23.0",
   "publisher": "redhat",
   "qna": false,
   "repository": {

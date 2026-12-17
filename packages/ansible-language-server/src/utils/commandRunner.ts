@@ -2,7 +2,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { URI } from "vscode-uri";
 import { Connection } from "vscode-languageserver";
-import { withInterpreter, asyncExec, asyncSpawn } from "@src/utils/misc.js";
+import {
+  withInterpreter,
+  asyncExec,
+  asyncSpawn,
+  validateConfigPath,
+} from "@src/utils/misc.js";
 import { getAnsibleCommandExecPath } from "@src/utils/execPath.js";
 import { WorkspaceFolderContext } from "@src/services/workspaceManager.js";
 import type { ExtensionSettings } from "@src/interfaces/extensionSettings.js";
@@ -139,7 +144,9 @@ export class CommandRunner {
       ? new Set(mountPaths)
       : new Set<string>([currentWorkingDirectory]);
     if (ansibleConfigPath) {
-      effectiveMountPaths.add(path.dirname(ansibleConfigPath));
+      // Mount the config file itself (not its parent directory) to avoid
+      // exposing sensitive sibling files such as ~/.ssh or ~/.gnupg.
+      effectiveMountPaths.add(ansibleConfigPath);
     }
     return {
       command: executionEnvironment.wrapContainerArgs(
@@ -175,7 +182,9 @@ export class CommandRunner {
       resolvedPath = path.resolve(workspaceFolder, resolvedPath);
     }
 
-    return resolvedPath;
+    // Reject paths containing shell metacharacters before the value is used
+    // in env vars or container volume-mount arguments.
+    return validateConfigPath(resolvedPath);
   }
 
   /**

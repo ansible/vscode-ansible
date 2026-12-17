@@ -1,6 +1,6 @@
 # Instructions for AI Agents
 
-This document provides guidelines for AI agents working on this codebase.
+These instructions apply to all AI agents that write or review code in this repository.
 
 ## General Development Guidelines
 
@@ -9,6 +9,48 @@ This document provides guidelines for AI agents working on this codebase.
 - **Always validate changes**: Run `task lint` and `task test` and resolve any reported build issues.
 - **Avoid `__dirname`**: Do not use `__dirname` in new code. It doesn't work well with transpiled code as relative paths differ when files are transpiled. Use `PROJECT_ROOT` from `test/setup.ts` instead.
 - Always use `npm exec --` instead of `npx` because it can cause accidental installation of unversioned packages from `npmjs.com` when this is not desired, also they can prevent unattended usage occasionally.
+
+### Features and bug fixes
+
+- Keep the diff focused on the requested behavior. Before submitting, review
+  every changed file and remove unrelated edits you introduced.
+- Include new or updated automated tests in the same PR as every feature
+  or bug fix. Choose unit, integration or end-to-end tests based on where
+  the behavior is observable.
+- For features, cover each acceptance criterion. Test the main user flow
+  and relevant edge cases and error paths. For example, a new setting
+  should have tests for its default, a custom value and invalid input.
+- For bug fixes, add a regression test that fails for the reported reason
+  on the original code and passes with the fix. Cover the normal success
+  case as well.
+- Run the focused tests and verify they appear in the final diff. If the
+  environment blocks execution, still include the tests and report what
+  remains unverified. If you cannot write meaningful tests, stop and
+  report the blocker before submitting the change.
+- Preserve hooks, CI workflows, lint rules, test expectations and coverage
+  thresholds unless the issue explicitly requires changing them. Never
+  weaken checks to make a run pass.
+- If a tool, dependency, container or network resource is unavailable,
+  run the relevant checks that still work. Report the blocked command and
+  the reason separately from passing tests. Leave unrelated failures for
+  a follow-up issue.
+- Use only public repository context in commits and pull requests. Reference
+  the GitHub issue and omit private tracker links and internal details.
+
+### Code reviews
+
+- Compare the diff with the issue. Flag unrelated edits and explain which
+  checks or behavior they affect. For example, replacing a hook can also
+  remove unrelated checks from the same configuration.
+- For features, match each acceptance criterion to a test assertion.
+  Check the main flow and relevant edge cases and error paths. For bug
+  fixes, verify that a regression test reproduces the reported failure.
+- If coverage is missing, describe a concrete test case and its expected
+  result. Withhold approval until the gap is addressed. Check for weakened
+  assertions and skipped tests.
+- Separate observed failures from unverified concerns. Give each finding
+  a file location and a specific suggested fix. Keep the summary brief
+  and avoid repeating individual findings.
 
 ## Pull Request Checklist
 
@@ -33,6 +75,9 @@ This document provides guidelines for AI agents working on this codebase.
 
 ### Testing & Build
 
+- [ ] **Features and bug fixes** include automated tests in the diff.
+  List the test files, cases, commands and results or blockers in the PR.
+  For fixes, include the before-and-after results when available.
 - [ ] **All tests passing**: All tests must pass. If a failure doesn't look related to your change, double-check. You may need a preparatory PR to fix the issue first.
 - [ ] **Build artifacts**: Ensure build jobs produce at least 3 artifacts matching these patterns:
   - `logs*`

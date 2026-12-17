@@ -196,9 +196,7 @@ describe("commandRunner", function () {
       );
       expect(mountPaths).toEqual(
         new Set(
-          expectedPath
-            ? [workspaceFolder, path.dirname(expectedPath)]
-            : [workspaceFolder],
+          expectedPath ? [workspaceFolder, expectedPath] : [workspaceFolder],
         ),
       );
     },
@@ -229,7 +227,7 @@ describe("commandRunner", function () {
     expect(result).toEqual({ stdout: "", stderr: "" });
     expect(wrapContainerArgs).toHaveBeenCalledWith(
       "ansible --version",
-      new Set(["/tmp/custom-mount", "/tmp"]),
+      new Set(["/tmp/custom-mount", "/tmp/ansible.cfg"]),
       { ANSIBLE_CONFIG: "/tmp/ansible.cfg" },
     );
   });

@@ -8,9 +8,13 @@ import {
   skip_ee,
   deleteAlsCache,
   enableExecutionEnvironmentSettings,
-  disableExecutionEnvironmentSettings,
+  ensureLocalAnsibleLintValidation,
   unSetFixtureAnsibleCollectionPathEnv,
 } from "@test/e2e/e2e.utils";
+
+/** EE hover readiness budget in e2e (extension host slower than bare LSP). */
+const EE_E2E_READINESS_BUDGET_MS =
+  process.env.CI === "true" ? 120_000 : 540_000;
 
 /** Errors that mean EE was too slow on CI — skip suite instead of failing the job. */
 function isEeReadinessSkipError(err: unknown): boolean {
@@ -32,20 +36,20 @@ describe("ee", function () {
   });
 
   after(async function () {
-    await disableExecutionEnvironmentSettings(); // Revert back the default settings
+    await ensureLocalAnsibleLintValidation();
     unSetFixtureAnsibleCollectionPathEnv();
-    deleteAlsCache();
   });
 
   describe("hover-ee", function () {
     const docUri1 = getDocUri("hover/with_ee/1.yml");
 
     before(async function () {
-      // Two hover readiness probes share one budget.  On Linux GHA runners the
-      // EE container start + docs-library indexing is unpredictably slow; when
-      // the budget is exhausted the suite is skipped instead of failing CI.
-      this.timeout(600_000);
-      const readinessDeadline = Date.now() + 540_000;
+      // Two hover readiness probes share one budget. When the budget is
+      // exhausted the suite is skipped instead of failing CI. On GHA, a long
+      // budget only delays skip (see e2e.log on slow runs); ALS @ee hover uses
+      // a ~60s probe — keep CI e2e aligned so package+e2e does not sit idle.
+      this.timeout(EE_E2E_READINESS_BUDGET_MS + 60_000);
+      const readinessDeadline = Date.now() + EE_E2E_READINESS_BUDGET_MS;
       const readinessTimeoutMs = () =>
         Math.max(readinessDeadline - Date.now(), 1);
 
@@ -84,6 +88,12 @@ describe("ee", function () {
         await waitForHoverReady(
           docUri1,
           new vscode.Position(5, 7),
+          readinessTimeoutMs(),
+        );
+        // Collection docs from EE often finish after builtins on loaded Linux runners.
+        await waitForHoverReady(
+          docUri1,
+          new vscode.Position(9, 7),
           readinessTimeoutMs(),
         );
       } catch (err: unknown) {
@@ -169,10 +179,14 @@ describe("ee", function () {
     });
 
     describe("Hover for module name and options present in the EE", function () {
-      // Collection module docs may also benefit from retry logic for stability
-      const collectionRetryOptions = { retries: 5, retryDelay: 500 };
+      const collectionRetryOptions = {
+        retries: 10,
+        retryDelay: 1000,
+        attemptTimeout: 5000,
+      };
 
       it("should hover over collection module name present in EE (ansible.posix.patch)", async function () {
+        this.timeout(90_000);
         await testHover(
           docUri1,
           new vscode.Position(9, 7),
@@ -186,6 +200,7 @@ describe("ee", function () {
       });
 
       it("should hover over collection module option present in EE (ansible.posix.patch -> src)", async function () {
+        this.timeout(90_000);
         await testHover(
           docUri1,
           new vscode.Position(10, 9),
@@ -199,6 +214,7 @@ describe("ee", function () {
       });
 
       it("should hover over collection module option present in EE (ansible.posix.patch -> dest)", async function () {
+        this.timeout(90_000);
         await testHover(
           docUri1,
           new vscode.Position(11, 9),

@@ -1,0 +1,50 @@
+name: Fullsend
+'on':
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  authorize:
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: ansible/team-devtools/.github/workflows/fullsend-authorize.yml@375d4608ee0eecb19b2cf36415bf1f92de1928dc
+
+  dispatch:
+    needs: authorize
+    # The local publisher checks the live head and only comments on forks.
+    if: >-
+      needs.authorize.result == 'success' &&
+      vars.FULLSEND_ENABLED == 'true' &&
+      vars.FULLSEND_GCP_REGION != '' &&
+      ((needs.authorize.outputs.mode == 'code' &&
+        github.event.comment.body == '/fs-code' &&
+        vars.FULLSEND_CODER_ENABLED == 'true') ||
+       (needs.authorize.outputs.mode == 'fix' &&
+        needs.authorize.outputs.head_sha != '' &&
+        startsWith(github.event.comment.body, '/fs-fix ') &&
+        vars.FULLSEND_FIX_ENABLED == 'true' &&
+        vars.FIX_FULLSEND_MODEL != '') ||
+       ((needs.authorize.outputs.mode == 'review' || needs.authorize.outputs.mode == 'fork-comment') &&
+        needs.authorize.outputs.head_sha != '' &&
+        github.event.comment.body == '/fs-review' &&
+        vars.FULLSEND_REVIEW_ENABLED == 'true'))
+    permissions:
+      actions: write
+      contents: write
+      id-token: write
+      issues: write
+      packages: read
+      pull-requests: write
+    uses: fullsend-ai/fullsend/.github/workflows/reusable-dispatch.yml@e52203228ec2d34aa58ca3b2a60727a29f74e981
+    with:
+      event_action: ${{ github.event.action }}
+      mint_url: https://mint.fullsend.sh
+      gcp_region: ${{ vars.FULLSEND_GCP_REGION }}
+      runner_image: ubuntu-24.04
+    secrets:
+      FULLSEND_GCP_WIF_PROVIDER: ${{ secrets.FULLSEND_GCP_WIF_PROVIDER }}
+      FULLSEND_GCP_PROJECT_ID: ${{ secrets.FULLSEND_GCP_PROJECT_ID }}

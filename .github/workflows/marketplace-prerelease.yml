@@ -1,0 +1,138 @@
+# cspell:ignore openvsx OPENVSX
+# Dispatcher only: Marketplace YY.13 pre-release UI entry point.
+#
+# Publishing (Marketplace OIDC + Open VSX Trusted Publishing) runs in ci.yaml so
+# both registries keep a single trusted workflow_ref. This file only forwards
+# workflow_dispatch inputs to ci.yaml on main.
+#
+# Manual: Actions → Marketplace pre-release
+#   1) dry_run=true, sha empty → packages tip of next; note SHA in the ci run summary
+#   2) smoke-test that VSIX
+#   3) dry_run=false with sha=<smoke-tested full SHA> → rebuild+publish that pin
+name: Marketplace pre-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Marketplace version (YY.13.patch preview band, e.g. 26.13.0). Must be > current stable on main."
+        required: true
+        type: string
+        default: "26.13.0"
+      sha:
+        description: "Full 40-char commit SHA on next to package. Required when dry_run=false. Empty + dry_run=true → tip of next."
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Build + upload VSIX artifact only (do not publish)"
+        required: true
+        type: boolean
+        default: true
+      publish_marketplace:
+        description: "Publish to VS Code Marketplace (ignored when dry_run)"
+        required: true
+        type: boolean
+        default: true
+      publish_openvsx:
+        description: "Publish to Open VSX (ignored when dry_run)"
+        required: true
+        type: boolean
+        default: true
+
+concurrency:
+  group: marketplace-prerelease-dispatch-${{ inputs.dry_run && 'dry-run' || 'publish' }}
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUT_VERSION: ${{ inputs.version }}
+      INPUT_SHA: ${{ inputs.sha }}
+      INPUT_DRY_RUN: ${{ inputs.dry_run }}
+      INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
+      INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
+    steps:
+      - name: Dispatch ci.yaml marketplace pre-release
+        run: |
+          set -euo pipefail
+          sha="${INPUT_SHA}"
+          sha="${sha#"${sha%%[![:space:]]*}"}"
+          sha="${sha%"${sha##*[![:space:]]}"}"
+
+          if [[ "${INPUT_DRY_RUN}" != "true" && -z "${sha}" ]]; then
+            echo "::error::sha is required when dry_run=false (full 40-char smoke-tested commit)."
+            exit 1
+          fi
+
+          dispatch_id="$(openssl rand -hex 8)"
+          dispatch_started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          gh workflow run ci.yaml --repo ansible/vscode-ansible --ref main \
+            -f marketplace_prerelease=true \
+            -f version="${INPUT_VERSION}" \
+            -f sha="${sha}" \
+            -f dry_run="${INPUT_DRY_RUN}" \
+            -f publish_marketplace="${INPUT_PUBLISH_MARKETPLACE}" \
+            -f publish_openvsx="${INPUT_PUBLISH_OPENVSX}" \
+            -f mpr_dispatch_id="${dispatch_id}"
+
+          if [[ -n "${sha}" ]]; then
+            sha_display="${sha}"
+          elif [[ "${INPUT_DRY_RUN}" == "true" ]]; then
+            sha_display="tip of next"
+          else
+            sha_display="missing — required for publish"
+          fi
+
+          ci_run_url=""
+          ci_run_lookup_note=""
+          for _ in 1 2 3 4 5 6; do
+            sleep 2
+            runs_json=""
+            if ! runs_json="$(gh run list --repo ansible/vscode-ansible --workflow ci.yaml \
+              --event workflow_dispatch --limit 30 \
+              --json url,displayTitle,createdAt 2>/dev/null)"; then
+              continue
+            fi
+            mapfile -t match_urls < <(
+              echo "$runs_json" | jq -r --arg since "$dispatch_started" --arg id "$dispatch_id" '
+                .[] | select(.createdAt >= $since and (.displayTitle | contains("dispatch=" + $id))) | .url'
+            )
+            if [[ ${#match_urls[@]} -eq 1 ]]; then
+              ci_run_url="${match_urls[0]}"
+              break
+            fi
+            if [[ ${#match_urls[@]} -gt 1 ]]; then
+              ci_run_lookup_note="multiple ci runs matched dispatch=${dispatch_id}; open Actions manually"
+              break
+            fi
+          done
+          if [[ -z "${ci_run_url}" && -z "${ci_run_lookup_note}" ]]; then
+            ci_run_lookup_note="no unique ci run found for dispatch=${dispatch_id}; open Actions manually"
+          fi
+
+          {
+            echo "## Dispatched Marketplace pre-release to ci.yaml"
+            echo
+            echo "Trusted Publishing runs under \`.github/workflows/ci.yaml\` (Marketplace OIDC + Open VSX)."
+            echo
+            echo "- version: \`${INPUT_VERSION}\`"
+            echo "- sha: \`${sha_display}\`"
+            echo "- dry_run: \`${INPUT_DRY_RUN}\`"
+            echo "- Marketplace: \`${INPUT_PUBLISH_MARKETPLACE}\`"
+            echo "- Open VSX: \`${INPUT_PUBLISH_OPENVSX}\`"
+            echo "- dispatch_id: \`${dispatch_id}\`"
+            if [[ -n "${ci_run_url}" ]]; then
+              echo "- ci run: ${ci_run_url}"
+            else
+              echo "- ci run: ${ci_run_lookup_note}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

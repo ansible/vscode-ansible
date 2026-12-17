@@ -7,8 +7,8 @@ any level (User, Remote, Workspace and/or Folder).
 
 - `ansible.ansible.path`: Path to the `ansible` executable.
 - `ansible.config.path`: Path to the `ansible.cfg` file used by the language
-  server for Ansible commands and diagnostics. Supports relative paths, `${workspaceFolder}`,
-  and home directory paths with `~`.
+  server for Ansible commands and diagnostics. Supports relative paths and
+  `${workspaceFolder}`.
 - `ansible.ansible.reuseTerminal`: Enabling this will cause ansible commands run
   through VS Code to reuse the same Ansible Terminal.
 - `ansible.ansible.useFullyQualifiedCollectionNames`: Toggles use of fully
@@ -57,10 +57,15 @@ any level (User, Remote, Workspace and/or Folder).
 
 ## Python Configuration
 
-- `ansible.python.interpreterPath`: Path to the `python`/`python3` executable.
-  This setting may be used to make the extension work with `ansible` and
-  `ansible-lint` installations in a Python virtual environment. Supports
-  ${workspaceFolder}.
+- `ansible.python.interpreterPath`: Optional override for the Python executable
+  used by Ansible. **Leave blank** for normal use: select an environment from
+  the Ansible status bar (delegates to the Python / Python Environments
+  extension). The extension does **not** write this setting when you change
+  environments. Set this only for advanced overrides (for example a fixed venv
+  path); prefer **User** settings over committing workspace paths. Supports
+  `~`, `~/path`, the common `~.path` typo, `${workspaceFolder}`, and relative
+  paths such as `./.venv/bin/python`. Named-user forms such as `~user/path` are
+  left unchanged.
 - `ansible.python.activationScript`: Path to a custom `activate` script, which
   will be used instead of the setting above to run in a Python virtual
   environment.
@@ -118,6 +123,8 @@ Existing values from deprecated settings are automatically migrated to the panel
 
 ## Completion & Language Server Settings
 
+- `ansible.completion.enabled`: Enables completion suggestions for Ansible
+  files. When disabled, the extension offers no completion items.
 - `ansible.completion.provideRedirectModules`: Toggle redirected module provider
   when completing modules.
 - `ansible.completion.provideModuleOptionAliases`: Toggle alias provider when

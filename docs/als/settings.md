@@ -15,8 +15,7 @@ Toggle usage of fully qualified collection names (FQCN) when inserting module na
 ``true``
 
 ## [`ansible.config.path`](#config.path) { #config.path data-toc-label=config.path }
-
-Path to the &#x60;ansible.cfg&#x60; file used by the language server for Ansible commands and diagnostics. Supports relative paths, &#x60;${workspaceFolder}&#x60;, and home directory paths with &#x60;~&#x60;.
+Path to the &#x60;ansible.cfg&#x60; file used by the language server for Ansible commands and diagnostics. Supports relative paths and &#x60;${workspaceFolder}&#x60;.
 . Default value:
 ``""``
 
@@ -64,6 +63,11 @@ Add a dictionary entry to the array with the volume mount source path (key: &#x2
 Extra parameters passed to the container engine command example: &#x27;--net&#x3D;host&#x27;
 . Default value:
 ``""``
+
+## [`ansible.completion.enabled`](#completion.enabled) { #completion.enabled data-toc-label=completion.enabled }
+Toggle completion provider. If disabled, no completion items are offered for Ansible files
+. Default value:
+``true``
 
 ## [`ansible.completion.provideRedirectModules`](#completion.provideRedirectModules) { #completion.provideRedirectModules data-toc-label=completion.provideRedirectModules }
 Toggle redirected module provider when completing modules

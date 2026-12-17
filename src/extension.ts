@@ -1580,35 +1580,39 @@ export function makeConfigurationMiddleware(
 
       const result = originalResult.slice();
 
-      for (let i = 0; i < params.items.length; i++) {
-        if (params.items[i].section !== "ansible") continue;
+      await Promise.all(
+        params.items.map(async (item, i) => {
+          /* c8 ignore next */
+          if (item.section !== "ansible") return;
 
-        const config = result[i] as Record<string, unknown> | undefined;
-        if (!config) continue;
+          const config = result[i] as Record<string, unknown> | undefined;
+          /* c8 ignore next */
+          if (!config) return;
 
-        const scopeUri = params.items[i].scopeUri ?? "";
-        const pythonConfig = config.python as
-          Record<string, unknown> | undefined;
-        const rawInterpreterPath = pythonConfig?.interpreterPath;
+          const scopeUri = item.scopeUri ?? "";
+          const pythonConfig = config.python as
+            Record<string, unknown> | undefined;
+          const rawInterpreterPath = pythonConfig?.interpreterPath;
 
-        let updatedConfig: Record<string, unknown>;
-        if (typeof rawInterpreterPath === "string" && rawInterpreterPath) {
-          updatedConfig = await resolveUserConfiguredPath(
-            scopeUri,
-            rawInterpreterPath,
-            config,
-            pythonConfig,
-          );
-        } else {
-          updatedConfig = await resolveAutoDetectedPath(
-            scopeUri,
-            config,
-            pythonConfig,
-          );
-        }
+          let updatedConfig: Record<string, unknown>;
+          if (typeof rawInterpreterPath === "string" && rawInterpreterPath) {
+            updatedConfig = await resolveUserConfiguredPath(
+              scopeUri,
+              rawInterpreterPath,
+              config,
+              pythonConfig,
+            );
+          } else {
+            updatedConfig = await resolveAutoDetectedPath(
+              scopeUri,
+              config,
+              pythonConfig,
+            );
+          }
 
-        result[i] = resolveConfigPath(scopeUri, updatedConfig);
-      }
+          result[i] = resolveConfigPath(scopeUri, updatedConfig);
+        }),
+      );
       return result;
     })();
   };

@@ -4,8 +4,10 @@
   "automergeStrategy": "squash",
   "commitMessageAction": "update",
   "configMigration": true,
-  "dependencyDashboard": true,
-  "dependencyDashboardAutoclose": true,
+  "dependencyDashboard": {
+    "autoclose": true,
+    "enabled": true
+  },
   "extends": [
     "config:recommended",
     ":semanticCommitTypeAll(chore)",
@@ -54,6 +56,11 @@
       "enabled": false,
       "matchManagers": ["mise"],
       "matchPackageNames": ["python", "python/cpython", "nodejs"]
+    },
+    {
+      "allowedVersions": "<12",
+      "description": "@vscode/test-cli runs Mocha 11, and cypress-multi-reporters breaks if it resolves a different major",
+      "matchDepNames": ["cypress-multi-reporters>mocha"]
     },
     {
       "branchTopic": "npm-dev",

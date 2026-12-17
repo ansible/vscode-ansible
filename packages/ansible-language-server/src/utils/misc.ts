@@ -48,21 +48,73 @@ export function validatePlaybookPath(fsPath: string): string | undefined {
   return validateSafePath(fsPath, "Playbook path");
 }
 
+/**
+ * Returns the path unchanged when safe, or undefined when it contains
+ * shell metacharacters. Unlike validateSafePath, does NOT check file
+ * existence — Ansible itself will emit a clear error for a missing config.
+ */
+export function validateConfigPath(configPath: string): string | undefined {
+  if (SHELL_METACHARACTERS.test(configPath)) {
+    return undefined;
+  }
+  return configPath;
+}
+
 function validateActivationScript(scriptPath: string): string | undefined {
   return validateSafePath(scriptPath, "Activation script path");
 }
 
 type SpawnResult = { stdout: string; stderr: string };
 
+/** When `"1"`, {@link asyncSpawn} registers children for {@link terminateTrackedAsyncSpawns}. */
+const TRACK_ASYNC_SPAWN_ENV = "ANSIBLE_LS_TRACK_ASYNC_SPAWN";
+const trackedAsyncSpawns = new Set<child_process.ChildProcess>();
+
+/** SIGTERM tracked {@link asyncSpawn} children (used by ALS @ee unit tests on timeout). */
+export function terminateTrackedAsyncSpawns(): void {
+  for (const proc of trackedAsyncSpawns) {
+    try {
+      proc.kill("SIGTERM");
+    } catch {
+      // ignore processes that already exited
+    }
+  }
+}
+
+function untrackAsyncSpawn(proc: child_process.ChildProcess): void {
+  trackedAsyncSpawns.delete(proc);
+}
+
+function trackAsyncSpawn(proc: child_process.ChildProcess): void {
+  if (process.env[TRACK_ASYNC_SPAWN_ENV] !== "1") {
+    return;
+  }
+  trackedAsyncSpawns.add(proc);
+  proc.once("close", () => untrackAsyncSpawn(proc));
+  proc.once("error", () => untrackAsyncSpawn(proc));
+}
+
 export function spawnSyncWithResult(
   command: string,
   args: string[],
   options: child_process.SpawnSyncOptions = {},
 ): SpawnResult {
+  const envTimeout = process.env.ANSIBLE_LS_SPAWN_SYNC_TIMEOUT_MS;
+  const envTimeoutMs =
+    envTimeout !== undefined && envTimeout !== ""
+      ? Number(envTimeout)
+      : undefined;
+  const timeout =
+    options.timeout ??
+    (envTimeoutMs !== undefined && !Number.isNaN(envTimeoutMs)
+      ? envTimeoutMs
+      : undefined);
+
   const result = child_process.spawnSync(command, args, {
     encoding: "utf-8",
     shell: false,
     ...options,
+    ...(timeout !== undefined ? { timeout } : {}),
   });
   if (result.error) {
     throw result.error;
@@ -89,6 +141,7 @@ export function asyncSpawn(
       ...options,
       shell: false,
     });
+    trackAsyncSpawn(proc);
     let stdout = "";
     let stderr = "";
     proc.stdout?.on("data", (chunk: Buffer) => {

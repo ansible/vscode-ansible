@@ -1,5 +1,7 @@
-# cspell:ignore oidc mxschmitt userns cgroupfs dorny xlarge
+# cspell:ignore oidc openvsx OPENVSX mxschmitt userns cgroupfs dorny xlarge
 name: ci
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease && inputs.mpr_dispatch_id != '' && format('MPR dispatch={0}', inputs.mpr_dispatch_id) || '' }}
 
 # Controls when the action will run. Triggers the workflow on push or pull request
 # events but only for the main branch
@@ -22,13 +24,52 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish a pre-release"
+        description: "Publish a pre-release (main tip / existing path)"
         required: false
         default: "false"
+      # Marketplace YY.13 pre-release from next (Trusted Publishing via this file only).
+      marketplace_prerelease:
+        description: "Package/publish redhat.ansible YY.13 pre-release from next"
+        required: false
+        type: boolean
+        default: false
+      version:
+        description: "MPR version (YY.13.patch, e.g. 26.13.0). Used when marketplace_prerelease=true"
+        required: false
+        type: string
+        default: "26.13.0"
+      sha:
+        description: "MPR: full 40-char SHA on next. Required when dry_run=false. Empty + dry_run → tip of next"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "MPR: build + upload VSIX only (do not publish)"
+        required: false
+        type: boolean
+        default: true
+      publish_marketplace:
+        description: "MPR: publish to VS Code Marketplace (ignored when dry_run)"
+        required: false
+        type: boolean
+        default: true
+      publish_openvsx:
+        description: "MPR: publish to Open VSX (ignored when dry_run)"
+        required: false
+        type: boolean
+        default: true
+      mpr_dispatch_id:
+        description: "MPR: correlation token from marketplace-prerelease dispatcher (run display title)"
+        required: false
+        type: string
+        default: ""
 
+# MPR publish must not be cancelled by unrelated ci pushes on main.
+# Use ci-mpr-* groups (not marketplace-prerelease-*) so a legacy next-branch
+# marketplace-prerelease.yml publish cannot replace a pending ci.yaml MPR run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.ref }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease && format('ci-mpr-{0}', inputs.dry_run && 'dry-run' || 'publish') || format('{0}-{1}-{2}', github.workflow, github.event.ref, github.event.pull_request.number || github.sha) }}
+  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease) }}
 
 env:
   # https://docs.github.com/en/actions/learn-github-actions/environment-variables
@@ -44,6 +85,7 @@ env:
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
   package:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease) }}
     runs-on: ubuntu-26.04
     continue-on-error: false
     outputs:
@@ -62,6 +104,7 @@ jobs:
 
   build:
     name: ${{ matrix.name }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease) }}
 
     environment:
       name: ci
@@ -72,6 +115,7 @@ jobs:
       IS_WSL: ${{ contains(matrix.name, 'wsl') && 1 || 0 }}
       TASKFILE_ARGS: --output=group --output-group-begin='::group::{{.TASK}}' --output-group-end='::endgroup::'
 
+    timeout-minutes: 45
     defaults:
       run:
         shell: ${{ matrix.shell || 'bash'}}
@@ -130,6 +174,10 @@ jobs:
           fetch-depth: 0 # we need tags for dynamic versioning
           fetch-tags: true # needed for dynamic versioning
           show-progress: false
+
+      - name: Test the review publisher
+        if: matrix.name == 'test (linux)'
+        run: python3 -m unittest -v tools/test_review_publisher.py
 
       # # We want to lint as early as possible, even before running setup action
       # # and stop if it fails to save compute resources.
@@ -278,9 +326,12 @@ jobs:
           # GITHUB_PATH doesn't work for WSL paths (runner is on the
           # Windows side), so persist PATH via .bashrc which is loaded
           # by every step (wsl-shell-command uses bash -i).
+          # Venv bin must come before mise shims. The non-Windows
+          # GITHUB_PATH update below is skipped here (runner.os is Windows).
+          VENV_BIN="$HOME/.local/share/virtualenvs/vsa/bin"
           SHIMS="$HOME/.local/share/mise/shims"
-          export PATH="$HOME/.local/bin:$SHIMS:$PATH"
-          echo "export PATH=\"$HOME/.local/bin:$SHIMS:\$PATH\"" >> ~/.bashrc
+          export PATH="$VENV_BIN:$HOME/.local/bin:$SHIMS:$PATH"
+          echo "export PATH=\"$VENV_BIN:$HOME/.local/bin:$SHIMS:\$PATH\"" >> ~/.bashrc
           mise reshim
 
       - name: Save WSL bootstrap cache
@@ -322,6 +373,11 @@ jobs:
       - name: Check mise
         run: |
           mise reshim --force
+          # mise-action can treat python@3.13 as already installed from an
+          # older cached patch (3.13.17), then rewrite the lock to 3.13.18
+          # without downloading it. A second install follows the lock.
+          # Doctor then fails on the missing patch and skips task setup.
+          mise install
           # Skip doctor on Windows: mise-action installs mise.exe but not a
           # version-tagged mise-shim.exe, so doctor always fails since
           # 2026.10.14.  Upstream recommends against gating CI on doctor.
@@ -341,16 +397,11 @@ jobs:
             echo "::warning::python3 mismatch $(mise exec -- which python3) != ${HOME}/.local/share/virtualenvs/vsa/bin/python3"
             exit 98
           }
+          # mise shims do not prepend the project venv. Later `task` steps
+          # are not `mise exec`, so ansible would be missing from PATH.
+          echo "${HOME}/.local/share/virtualenvs/vsa/bin" >> "$GITHUB_PATH"
 
-      # Lint must not run in parallel with package: als:package regenerates
-      # docs/als/settings.md and prek treats that dirty worktree as a failure
-      # ("Files were modified by following hooks").
-      - name: task lint
-        if: runner.os == 'Linux'
-        id: lint
-        run: task lint && task lint --status
-
-      # Run setup before parallel build/docs so concurrent task processes do not
+      # Run setup before parallel build/lint so concurrent task processes do not
       # both invoke pnpm install on the same node_modules (ERR_PNPM_PATCH_FAILED).
       - name: task setup
         # starting podman machine can randomly get stuck on macos
@@ -358,19 +409,25 @@ jobs:
         run: task setup && task setup --status
         id: setup
 
+      # Lint can run in parallel with build (but NOT with package — als:package
+      # regenerates docs/als/settings.md and prek treats that dirty worktree as
+      # a failure). Since lint finishes (~2 min) well before build (~5 min),
+      # package only starts in the next group after both complete.
+      # Docs only need to build once (on Linux); skip on other platforms.
       - parallel:
-          - name: task build / package
-            # Warning: ensure that conditional templates have a negative condition
-            # expanding to an empty string because otherwise it will fail the command
-            # with exit code 1 even if the command effectively succeeded!
+          - name: task lint
+            if: ${{ runner.os == 'Linux' }}
+            id: lint
+            run: task lint && task lint --status
+
+          - name: task build
             run: |
               task build -v -x
               task build -v --status
-              ${{ runner.os != 'Windows' && 'task package -v' || '' }}
-              ${{ runner.os != 'Windows' && 'task package -v --status' || ''}}
 
           - name: task docs
             id: docs
+            if: ${{ runner.os == 'Linux' }}
             shell: bash
             # timeout-minutes: 2
             run: task docs && task docs --status
@@ -389,33 +446,64 @@ jobs:
           EOT
           podman info
 
+      # Package is separated from build so unit/wdio tests can start immediately
+      # after build completes without waiting for vsix packaging (~2 min).
+      # Package chains with e2e since only e2e needs the vsix artifact.
       - parallel:
+          - name: task package + e2e
+            id: e2e
+            # https://github.com/ansible/vscode-ansible/issues/1451
+            if: ${{ !cancelled() && contains(matrix.name, 'test') }}
+            run: |
+              set -e
+              set -o pipefail
+              task package -v
+              mkdir -p out/log
+              e2e_rc=0
+              task e2e ${{ matrix.env.TASKFILE_ARGS }} 2>&1 | tee out/log/e2e-run.log || e2e_rc=$?
+              if [ "$e2e_rc" -ne 0 ]; then
+                # Retry only on transient VS Code Marketplace errors (503, abort)
+                # that affect extension installation, not on real test failures.
+                if grep -qiE 'Server returned 503|Error while installing extensions.*aborted' out/log/e2e-run.log; then
+                  echo "::warning::e2e failed due to marketplace install error, retrying after flush"
+                  task flush
+                  rm -rf out/e2e/tmp/ || true
+                  task e2e ${{ matrix.env.TASKFILE_ARGS }}
+                else
+                  echo "::error::e2e failed with a non-transient error"
+                  exit 1
+                fi
+              fi
+              task build --status --verbose
+
           - name: task unit (ext, vue, als, mcp)
             id: unit
             if: ${{ !cancelled() && contains(matrix.name, 'test') }}
             run: |
               task unit ${{ matrix.env.TASKFILE_ARGS }} && task unit ${{ matrix.env.TASKFILE_ARGS }} --status
 
-          - name: task e2e (vscode-test)
-            id: e2e
-            # https://github.com/ansible/vscode-ansible/issues/1451
-            if: ${{ !cancelled() && contains(matrix.name, 'test') }}
-            run: |
-              set -e
-              mkdir -p out/log
-              task build 2>out/log/build-before.txt
-              task e2e ${{ matrix.env.TASKFILE_ARGS }}
-              task build 2>out/log/build-after.txt
-              task build --status --verbose
-            # Add these once e2e is fixed:
-            #  || { task flush && task e2e ${{ matrix.env.TASKFILE_ARGS }}; }
-            #  task e2e ${{ matrix.env.TASKFILE_ARGS }} --status
-
           - name: task wdio (VS Code UI)
             id: wdio
             if: ${{ runner.os != 'Windows' }}
             run: task wdio && task wdio --status && task build --status
             timeout-minutes: 30
+
+      - name: Collect WDIO logs
+        if: ${{ always() && runner.os != 'Windows' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+
+          source = Path('out/tmp/wdio-storage')
+          destination = Path('out/log/wdio')
+          for log in source.glob('*/settings/logs/**/*.log'):
+              target = destination / log.relative_to(source)
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(log, target)
+          PY
+          find out/log/wdio -type f -name '*.log' -exec python3 tools/sanitize-logs.py {} + 2>/dev/null || true
 
       - name: task coverage
         if: ${{ runner.os != 'Windows' }}
@@ -459,6 +547,19 @@ jobs:
           if [ -d out ]; then
             tar cf - --dereference out | tar xf - -C "$GITHUB_WORKSPACE"
           fi
+
+      # The upload action runs in Windows Git Bash, not in WSL. Install its
+      # scanner on the Windows PATH so it does not need unzip there.
+      - name: Install Gitleaks for WSL artifact upload
+        if: ${{ !cancelled() && contains(matrix.name, 'wsl') }}
+        shell: pwsh
+        run: |
+          $gitleaksDir = Join-Path $env:RUNNER_TEMP 'gitleaks'
+          $archive = Join-Path $env:RUNNER_TEMP 'gitleaks.zip'
+          New-Item -ItemType Directory -Force -Path $gitleaksDir | Out-Null
+          Invoke-WebRequest -Uri 'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $gitleaksDir -Force
+          $gitleaksDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Upload test logs and reports as logs-${{ matrix.name }}-${{ matrix.task-name }}.zip
         # git-leaks not support on Windows (except WSL which runs Linux)
@@ -515,6 +616,7 @@ jobs:
           slack_webhook_url: ${{ secrets.DEVTOOLS_CI_SLACK_URL }}
 
   mcp-server-image:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease) }}
     runs-on: ubuntu-26.04
     needs: [package]
     permissions:
@@ -585,7 +687,9 @@ jobs:
   # Prevent silent uv.lock pin regressions on PRs (AAP-83826).
   uv-lock-downgrade:
     name: uv.lock downgrade gate
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: >-
+      (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+      !(github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease)
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -599,7 +703,7 @@ jobs:
           show-progress: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: false
 
@@ -682,7 +786,9 @@ jobs:
       - build
       - mcp-server-image
       - uv-lock-downgrade
-    if: always() && !cancelled() && needs.build.result == 'success'
+    if: >-
+      always() && !cancelled() && needs.build.result == 'success' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease)
 
     permissions:
       checks: read # codecov
@@ -712,13 +818,15 @@ jobs:
           find . -name '*:*' -exec rm -r {} \; || true
 
       - name: SonarCloud scan
-        # Run only for pull requests or push to main
-        if: >
-          ${{ !cancelled() &&
+        # Run for pull requests or push to main. Skip Dependabot PRs here (no
+        # SONAR_TOKEN in ci); the secured post workflow scans after ci succeeds.
+        if: >-
+          !cancelled() &&
+          github.actor != 'dependabot[bot]' &&
           hashFiles('**/*coverage.xml') != '' &&
           (github.event_name == 'pull_request' ||
           (github.event_name == 'push' && github.ref_name =='main')
-          )}}
+          )
         uses: SonarSource/sonarqube-scan-action@v8
         env:
           SONAR_TOKEN: ${{ secrets.CICD_ORG_SONAR_TOKEN_CICD_BOT || secrets.AAP_ORG_SONAR_TOKEN_ANSIBLE_CICD_BOT }}
@@ -748,6 +856,7 @@ jobs:
       always() &&
       !cancelled() &&
       needs.check.result == 'success' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease) &&
       (github.ref_type == 'tag' ||
       (github.event_name == 'release' && github.event.action == 'published') ||
       github.event.inputs.publish == 'true')
@@ -759,6 +868,7 @@ jobs:
       contents: write
       issues: write
       checks: read
+      id-token: write
     steps:
       - name: Checkout Source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -780,7 +890,7 @@ jobs:
 
       - name: Attach vsix to Github release
         # cspell: ignore softprops
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         if: github.ref_type == 'tag'
         with:
           files: "out/*.vsix"
@@ -792,9 +902,6 @@ jobs:
       - name: Publish extension to marketplaces
         run: |
           node ./tools/helper.mts --publish
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
 
       - name: Report unexpected failures
         if: ${{ always() && failure() }}
@@ -810,6 +917,7 @@ jobs:
       needs.check.result == 'success' &&
       needs.build.result == 'success' &&
       needs.build.outputs.can_release_to_npm == 'true' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease) &&
       (github.ref_type == 'tag' ||
       (github.event_name == 'release' && github.event.action == 'published') ||
       github.event.inputs.publish == 'true' ||
@@ -837,7 +945,7 @@ jobs:
 
       - name: Attach npm package to Github release
         # cspell: ignore softprops
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         if: github.ref_type == 'tag'
         with:
           files: "out/*.tgz"
@@ -855,3 +963,283 @@ jobs:
         uses: ./.github/actions/report
         with:
           slack_webhook_url: ${{ secrets.DEVTOOLS_CI_SLACK_URL }}
+
+  # Marketplace YY.13 pre-release from next. Publishing stays in this file so
+  # Marketplace + Open VSX Trusted Publishing (workflow_ref=ci.yaml) both apply.
+  mpr-package:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.marketplace_prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      vsix: ${{ steps.meta.outputs.vsix }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - name: Resolve checkout ref
+        id: ref
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          sha="${INPUT_SHA}"
+          sha="${sha#"${sha%%[![:space:]]*}"}"
+          sha="${sha%"${sha##*[![:space:]]}"}"
+
+          if [[ -n "${sha}" ]]; then
+            if [[ ! "${sha}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo "::error::sha must be a full 40-character git commit hash (got length ${#sha}). Copy it from the dry-run job summary."
+              exit 1
+            fi
+            echo "ref=${sha}" >> "$GITHUB_OUTPUT"
+          elif [[ "${INPUT_DRY_RUN}" == "true" ]]; then
+            echo "ref=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::sha is required when dry_run=false so publish ships the smoke-tested commit, not a newer tip of next."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ansible/vscode-ansible
+          ref: ${{ steps.ref.outputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ensure ref is on next history
+        env:
+          RESOLVED_REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          set -euo pipefail
+          git fetch origin next:refs/remotes/origin/next
+          tip="$(git rev-parse HEAD)"
+          next_tip="$(git rev-parse origin/next)"
+          if [[ "${tip}" != "${next_tip}" ]] && ! git merge-base --is-ancestor "${tip}" origin/next; then
+            echo "::error::Commit ${tip} is not on origin/next (resolved ref was ${RESOLVED_REF})."
+            exit 1
+          fi
+          echo "Packaging commit ${tip} (on next)"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Validate and stamp version
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
+          INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION#v}"
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be MAJOR.MINOR.PATCH (no -alpha/-next). Got: ${INPUT_VERSION}"
+            exit 1
+          fi
+
+          ovsx_meta="$(curl -fsSL https://open-vsx.org/api/redhat/ansible)"
+          if [[ "$(jq -r .preRelease <<<"${ovsx_meta}")" == "false" ]]; then
+            stable="$(jq -r .version <<<"${ovsx_meta}")"
+          else
+            stable=""
+            while read -r cand; do
+              [[ -n "${cand}" ]] || continue
+              cand_meta="$(curl -fsSL "https://open-vsx.org/api/redhat/ansible/${cand}")"
+              if [[ "$(jq -r .preRelease <<<"${cand_meta}")" == "false" ]]; then
+                stable="${cand}"
+                break
+              fi
+            done < <(jq -r '.allVersions | keys[]' <<<"${ovsx_meta}" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V -r)
+          fi
+          if [[ ! "$stable" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Could not resolve a stable (preRelease=false) version from Open VSX (got: ${stable})."
+            exit 1
+          fi
+
+          stable_yy="${stable%%.*}"
+          if [[ ! "$version" =~ ^[0-9]+\.13\.[0-9]+$ ]]; then
+            echo "::error::Pre-release version must be YY.13.patch (got ${version})."
+            exit 1
+          fi
+          preview_yy="${version%%.*}"
+          if [[ "$preview_yy" != "$stable_yy" ]]; then
+            echo "::error::Pre-release year ${preview_yy} must match current stable year ${stable_yy} (stable ${stable}). Use ${stable_yy}.13.patch."
+            exit 1
+          fi
+
+          if [[ "$version" == "$stable" ]] || \
+             [[ "$(printf '%s\n%s\n' "$stable" "$version" | sort -V | tail -n1)" != "$version" ]]; then
+            echo "::error::Pre-release version ${version} must be greater than current stable (${stable})."
+            exit 1
+          fi
+          echo "Version ${version} is greater than stable ${stable}."
+
+          pnpm pkg set "version=${version}"
+          sha="$(git rev-parse HEAD)"
+          vsix="ansible-${version}.vsix"
+
+          {
+            echo "version=${version}"
+            echo "vsix=${vsix}"
+            echo "sha=${sha}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Marketplace pre-release package (via ci.yaml)"
+            echo
+            echo "- Version: \`${version}\` (pre-release channel)"
+            echo "- Current stable (Open VSX): \`${stable}\`"
+            echo "- Commit: \`${sha}\`"
+            echo "- Dry run: \`${INPUT_DRY_RUN}\`"
+            echo "- Marketplace: \`${INPUT_PUBLISH_MARKETPLACE}\`"
+            echo "- Open VSX: \`${INPUT_PUBLISH_OPENVSX}\`"
+            echo "- Auth: Trusted Publishing on \`ci.yaml\` (vsce --oidc / ovsx --trusted-publishing)"
+            echo
+            echo "For publish, re-run Marketplace pre-release with **dry_run=false** and **sha=${sha}**."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Compile and bundle
+        run: pnpm run vscode:prepublish
+
+      - name: Package pre-release VSIX
+        env:
+          VSIX: ${{ steps.meta.outputs.vsix }}
+        run: |
+          set -euo pipefail
+          pnpm exec vsce package --pre-release --no-dependencies --out "${VSIX}"
+          ls -la "${VSIX}"
+
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.meta.outputs.vsix }}
+          path: ${{ steps.meta.outputs.vsix }}
+          archive: false
+          retention-days: 14
+
+  mpr-publish:
+    needs: mpr-package
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.marketplace_prerelease &&
+      inputs.dry_run == false &&
+      (inputs.publish_marketplace == true || inputs.publish_openvsx == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Use Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: Download VSIX artifact
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.mpr-package.outputs.vsix }}
+          path: .
+          skip-decompress: true
+
+      - name: Publish to VS Code Marketplace
+        id: marketplace
+        if: ${{ inputs.publish_marketplace == true }}
+        env:
+          VSIX: ${{ needs.mpr-package.outputs.vsix }}
+        run: |
+          set -euo pipefail
+          test -f "${VSIX}"
+          set +e
+          out="$(npx --yes --ignore-scripts @vscode/vsce@4.1.1 publish --oidc --pre-release --skip-duplicate \
+            --packagePath "${VSIX}" 2>&1)"
+          rc=$?
+          set -e
+          printf '%s\n' "${out}"
+          if [[ "${rc}" -ne 0 ]]; then
+            exit "${rc}"
+          fi
+          if printf '%s\n' "${out}" | grep -qiE 'already exists|already published|skip(ping)? duplicate|version .* exists'; then
+            echo "result=skipped_duplicate" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=published" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Do not use implicit success() — still attempt Open VSX if Marketplace failed.
+      - name: Publish to Open VSX
+        id: openvsx
+        if: >-
+          always() &&
+          !cancelled() &&
+          inputs.publish_openvsx == true &&
+          steps.download.outcome == 'success'
+        env:
+          VSIX: ${{ needs.mpr-package.outputs.vsix }}
+        run: |
+          set -euo pipefail
+          test -f "${VSIX}"
+          set +e
+          out="$(npx --yes --ignore-scripts ovsx@1.4.0 publish --trusted-publishing --pre-release --skip-duplicate \
+            "${VSIX}" 2>&1)"
+          rc=$?
+          set -e
+          printf '%s\n' "${out}"
+          if [[ "${rc}" -ne 0 ]]; then
+            exit "${rc}"
+          fi
+          if printf '%s\n' "${out}" | grep -qiE 'already exists|already published|skip(ping)? duplicate|version .* exists'; then
+            echo "result=skipped_duplicate" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=published" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Summary
+        if: ${{ always() && !cancelled() }}
+        env:
+          PUB_VERSION: ${{ needs.mpr-package.outputs.version }}
+          PUB_SHA: ${{ needs.mpr-package.outputs.sha }}
+          INPUT_PUBLISH_MARKETPLACE: ${{ inputs.publish_marketplace }}
+          INPUT_PUBLISH_OPENVSX: ${{ inputs.publish_openvsx }}
+          MARKETPLACE_OUTCOME: ${{ steps.marketplace.outcome }}
+          OPENVSX_OUTCOME: ${{ steps.openvsx.outcome }}
+          MARKETPLACE_RESULT: ${{ steps.marketplace.outputs.result }}
+          OPENVSX_RESULT: ${{ steps.openvsx.outputs.result }}
+        run: |
+          status_line() {
+            local requested="$1" outcome="$2" result="$3"
+            if [[ "${requested}" != "true" ]]; then
+              echo "not requested"
+            elif [[ "${outcome}" == "success" ]]; then
+              echo "${result:-published}"
+            elif [[ "${outcome}" == "skipped" ]]; then
+              echo "not attempted"
+            else
+              echo "failed"
+            fi
+          }
+          {
+            echo "## Marketplace pre-release publish (ci.yaml Trusted Publishing)"
+            echo
+            echo "- Extension: \`redhat.ansible\`"
+            echo "- Version: \`${PUB_VERSION}\` (pre-release)"
+            echo "- Attempted commit: \`${PUB_SHA}\`"
+            echo "- Auth: \`vsce --oidc\` / \`ovsx --trusted-publishing\` (workflow_ref=ci.yaml)"
+            echo "- Marketplace: \`$(status_line "${INPUT_PUBLISH_MARKETPLACE}" "${MARKETPLACE_OUTCOME}" "${MARKETPLACE_RESULT}")\`"
+            echo "- Open VSX: \`$(status_line "${INPUT_PUBLISH_OPENVSX}" "${OPENVSX_OUTCOME}" "${OPENVSX_RESULT}")\`"
+            echo
+            echo "Users: Extensions → Ansible → **Switch to Pre-Release Version**."
+          } >> "$GITHUB_STEP_SUMMARY"

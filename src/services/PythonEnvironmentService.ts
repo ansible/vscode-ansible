@@ -78,11 +78,16 @@ export class PythonEnvironmentService implements vscode.Disposable {
 
       if (petAvailable) {
         await this._initFromEnvsExtension(envsExt);
+        await this._initFromPythonExtension();
       } else {
         console.warn(
           "[Ansible] PET binary not found — environment discovery will be degraded",
         );
-        await this._showPetWarning();
+        // Notifications resolve only after user interaction. Do not block
+        // activation or fallback discovery while this warning is open.
+        void this._showPetWarning().catch((error: unknown) => {
+          console.warn("[Ansible] Failed to show PET warning:", error);
+        });
         await this._initFromPythonExtension();
       }
     } else {
@@ -148,7 +153,9 @@ export class PythonEnvironmentService implements vscode.Disposable {
         console.warn(
           "[Ansible] Python Environments extension found but API not available",
         );
-        await this._checkAndPromptForSetting();
+        void this._checkAndPromptForSetting().catch((error: unknown) => {
+          console.warn("[Ansible] Failed to prompt for Python setting:", error);
+        });
         await this._initFromPythonExtension();
       }
     } catch (error) {
@@ -164,6 +171,7 @@ export class PythonEnvironmentService implements vscode.Disposable {
   // ---------------------------------------------------------------------------
 
   private async _initFromPythonExtension(): Promise<void> {
+    if (this._pythonExtApi) return;
     try {
       const pythonExt = vscode.extensions.getExtension(PYTHON_EXT_ID);
       if (!pythonExt) {
@@ -190,11 +198,13 @@ export class PythonEnvironmentService implements vscode.Disposable {
 
       this._pythonExtApi = api;
 
-      // Wire up environment change events
-      const listener = api.environments.onDidChangeActiveEnvironmentPath(() => {
-        this._onDidChangeEnvironment.fire({});
-      });
-      this._disposables.push(listener);
+      const onChange = () => this._onDidChangeEnvironment.fire({});
+      const envApi = api.environments;
+      // Wire up change events only when the Environments API is unavailable.
+      if (!this._pythonEnvApi?.onDidChangeEnvironment) {
+        const listener = envApi.onDidChangeActiveEnvironmentPath(onChange);
+        this._disposables.push(listener);
+      }
 
       console.log(
         "[Ansible] Python Environment Service initialized via Python extension (fallback)",
@@ -317,7 +327,9 @@ export class PythonEnvironmentService implements vscode.Disposable {
     if (this._pythonEnvApi) {
       try {
         const env = await this._pythonEnvApi.getEnvironment(resolvedScope);
-        return env;
+        if (env !== undefined) {
+          return env;
+        }
       } catch (error) {
         console.error(
           `[Ansible] Error getting environment (envs API): ${error instanceof Error ? error.message : String(error)}`,

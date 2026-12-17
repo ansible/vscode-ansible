@@ -1,5 +1,6 @@
 ANSTRAT
 Anson
+BRDA
 CGMANIFEST
 CHROMEDRIVER
 CICD
@@ -9,6 +10,7 @@ Chromedriver
 Customizer
 DEEPSEEK
 Elio’s
+FNDA
 FQCN
 FQCNs
 Fqcn
@@ -71,6 +73,7 @@ hostsvars
 inetpub
 issuetracker
 jsdom
+katex
 keytar
 knip
 lcovonly
@@ -98,7 +101,6 @@ ollama
 ovsx
 pacman
 prek
-primevue
 priyamsahoo
 progressspinner
 protobufjs

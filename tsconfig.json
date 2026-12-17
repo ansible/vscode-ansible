@@ -7,9 +7,9 @@
     "module": "ESNext",
     "outDir": "lib",
     "paths": {
-      "@primeuix/themes/*": ["./node_modules/@primeuix/themes/dist/*"],
       "@root/*": ["./*"],
       "@root/tools/als-packaging": ["./tools/als-packaging.mts"],
+      "@root/tools/mk-cobertura": ["./tools/mk-cobertura.mts"],
       "@src/*": ["./src/*"],
       "@test/*": ["./test/*"],
       "@webviews/*": ["./webviews/*"]

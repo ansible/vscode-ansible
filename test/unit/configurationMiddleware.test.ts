@@ -388,51 +388,38 @@ describe("makeConfigurationMiddleware", function () {
     expect(configSettings.path).toBe("/workspace/project/ansible/ansible.cfg");
   });
 
-  it("should leave config.path unchanged when it is already an absolute path", async function () {
+  it("should not modify config.path when it is already fully resolved", async function () {
+    vi.mocked(vscode.Uri.parse).mockImplementation(
+      (value: string) =>
+        ({
+          fsPath: value.replace("file://", ""),
+          path: value.replace("file://", ""),
+        }) as unknown as import("vscode").Uri,
+    );
+
     const params: ConfigurationParams = {
-      items: [{ section: "ansible", scopeUri: "file:///workspace/project" }],
+      items: [
+        {
+          section: "ansible",
+          scopeUri: "file:///workspace/project/site.yml",
+        },
+      ],
     };
     const originalResult = [
       {
         config: {
-          path: "/etc/ansible/ansible.cfg",
+          path: "/absolute/path/to/ansible.cfg",
         },
       },
     ];
     mockNext.mockResolvedValue(originalResult);
-    mockPythonEnvService.getExecutablePath.mockResolvedValue(
-      "/usr/bin/python3",
-    );
 
     const result = await invokeMiddleware(params);
 
     const config = (result as Record<string, unknown>[])[0];
     const configSettings = config.config as Record<string, unknown>;
-    expect(configSettings.path).toBe("/etc/ansible/ansible.cfg");
-  });
-
-  it("should resolve config.path with tilde when scopeUri is absent", async function () {
-    const params: ConfigurationParams = {
-      items: [{ section: "ansible" }],
-    };
-    const originalResult = [
-      {
-        config: {
-          path: "~/ansible/ansible.cfg",
-        },
-      },
-    ];
-    mockNext.mockResolvedValue(originalResult);
-    mockPythonEnvService.getExecutablePath.mockResolvedValue(
-      "/usr/bin/python3",
-    );
-
-    const result = await invokeMiddleware(params);
-
-    const config = (result as Record<string, unknown>[])[0];
-    const configSettings = config.config as Record<string, unknown>;
-    expect(configSettings.path).toMatch(/\/.*\/ansible\/ansible\.cfg$/);
-    expect(configSettings.path).not.toContain("~");
+    // Already-absolute path with no substitution tokens is returned unchanged
+    expect(configSettings.path).toBe("/absolute/path/to/ansible.cfg");
   });
 
   it("should resolve config.path when interpreterPath is user-configured", async function () {

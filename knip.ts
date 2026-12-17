@@ -25,7 +25,6 @@ const config: KnipConfig = {
     "@biomejs/biome",
     "@types/vscode",
     "@typescript-eslint/eslint-plugin",
-    "@vscode/vsce",
     "@wdio/local-runner", // referenced by string in wdio.conf.ts `runner: "local"`
     "cspell-cli",
     "cypress-multi-reporters",
@@ -34,6 +33,7 @@ const config: KnipConfig = {
     "markdownlint-cli2",
     "mocha-multi-reporters",
     "mocha-junit-reporter",
+    // Used via `npm exec -- ovsx` in tools/helper.mts (tools/ not in knip project globs)
     "ovsx",
     "pnpm",
     "ts-node", // used by wdio autoCompileOpts, not directly imported
@@ -48,7 +48,6 @@ const config: KnipConfig = {
           "@vscode/python-extension", // dynamic API import for ms-python.python fallback
           "@google/genai",
           "@highlightjs/vue-plugin",
-          "@primeuix/themes",
           "@redhat-developer/vscode-redhat-telemetry",
           "@vscode-elements/elements",
           "@vscode/codicons",
@@ -56,7 +55,6 @@ const config: KnipConfig = {
           "js-yaml",
           "marked",
           "minimatch",
-          "primevue",
           "semver",
           "uuid",
           "vscode-languageclient",
@@ -145,6 +143,8 @@ const config: KnipConfig = {
       "exports",
       "types",
     ],
+    // terminateTrackedAsyncSpawns is for @ee unit tests only (production knip excludes tests)
+    "packages/ansible-language-server/src/utils/misc.ts": ["exports"],
     "packages/ansible-language-server/src/interfaces/extensionSettings.ts": [
       "types",
     ],

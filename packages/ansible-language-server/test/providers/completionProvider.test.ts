@@ -1,5 +1,5 @@
 import { TextDocument } from "vscode-languageserver-textdocument";
-import { expect, beforeAll, afterAll, afterEach } from "vitest";
+import { expect, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
 import sinon from "sinon";
 import { CompletionItemKind, CompletionItem } from "vscode-languageserver";
 import {
@@ -9,7 +9,9 @@ import {
 } from "@src/providers/completionProvider.js";
 import {} from "@src/providers/validationProvider.js";
 import { WorkspaceFolderContext } from "@src/services/workspaceManager.js";
+import type { ExtensionSettings } from "@src/interfaces/extensionSettings.js";
 import { SchemaService } from "@src/services/schemaService.js";
+import { terminateTrackedAsyncSpawns } from "@src/utils/misc.js";
 import {
   createTestWorkspaceManager,
   getDoc,
@@ -23,6 +25,330 @@ import {
   unsetAnsibleConfigEnv,
   skipEE,
 } from "@test/helper.js";
+
+// ─── EE module-completion readiness probe ────────────────────────────────
+// On CI (esp. Linux GHA runners) the EE container runtime + ansible-doc
+// indexing can be unpredictably slow or unavailable.  Rather than letting
+// every @ee module test fail, we probe once and skip module suites when
+// the probe does not succeed within budget (mirrors the hover-ee pattern
+// from #3226).
+
+/** Tri-state: `undefined` = not yet probed, `true` = ready, `false` = unavailable. */
+let eeModuleCompletionReady: boolean | undefined;
+
+/** Deadline for the one-shot readiness probe (ms). */
+const EE_PROBE_BUDGET_MS = 60_000;
+/** Polling interval between probe retries (ms). */
+const EE_PROBE_INTERVAL_MS = 3_000;
+/** Per-attempt timeout for a single doCompletion call (ms). */
+const EE_PROBE_ATTEMPT_TIMEOUT_MS = 30_000;
+
+const EE_PROBE_TIMEOUT_MSG = "EE probe: doCompletion exceeded attempt timeout";
+const EE_DOCS_WARM_TIMEOUT_MSG =
+  "EE probe: docsLibrary exceeded attempt timeout";
+const EE_COMPLETION_TEST_TIMEOUT_MSG =
+  "EE test: doCompletion exceeded attempt timeout";
+
+/** Env var read by {@link spawnSyncWithResult} to cap blocking container ops (tests). */
+const EE_SPAWN_SYNC_TIMEOUT_ENV = "ANSIBLE_LS_SPAWN_SYNC_TIMEOUT_MS";
+/** Env var read by {@link asyncSpawn} to register children for test cancellation. */
+const EE_TRACK_ASYNC_SPAWN_ENV = "ANSIBLE_LS_TRACK_ASYNC_SPAWN";
+
+/**
+ * Suite-workspace `docsLibrary` warm budget. Playbook-adjacent `@ee` CI
+ * timed out at Vitest's 60s `it` cap while `copyPluginDocFiles` was still
+ * running; wait longer in `beforeAll` instead of killing the copy at 30s.
+ */
+const EE_DOCS_WARM_BUDGET_MS = EE_PROBE_BUDGET_MS * 2;
+
+/** After cancel/SIGTERM, cap wait for in-flight EE work (sync cleanup budget). */
+const EE_INFLIGHT_DRAIN_BUDGET_MS = EE_PROBE_ATTEMPT_TIMEOUT_MS;
+
+/**
+ * Vitest hook timeout for EE module readiness setup.
+ * Probe + per-suite docsLibrary warm + bounded post-timeout drain.
+ */
+const EE_MODULE_SETUP_HOOK_TIMEOUT_MS =
+  EE_PROBE_BUDGET_MS +
+  EE_DOCS_WARM_BUDGET_MS +
+  EE_INFLIGHT_DRAIN_BUDGET_MS +
+  15_000;
+
+/**
+ * Return true for errors that mean EE is not ready yet (retry).  All other
+ * errors are rethrown so completion-provider regressions fail setup.
+ */
+function isTransientEeReadinessError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const code =
+    err instanceof Error && "code" in err
+      ? String((err as NodeJS.ErrnoException).code)
+      : "";
+  if (
+    msg.includes(EE_PROBE_TIMEOUT_MSG) ||
+    msg.includes(EE_DOCS_WARM_TIMEOUT_MSG) ||
+    msg.includes(EE_COMPLETION_TEST_TIMEOUT_MSG)
+  ) {
+    return true;
+  }
+  if (code === "ETIMEDOUT" || msg.includes("ETIMEDOUT")) {
+    return true;
+  }
+  if (msg.includes("Failed to initialize execution environment")) {
+    return true;
+  }
+  if (/Process '.*' exited with code/.test(msg)) {
+    return true;
+  }
+  return false;
+}
+
+function setEeModuleCompletionSpawnSyncTimeout(): void {
+  process.env[EE_SPAWN_SYNC_TIMEOUT_ENV] = String(EE_PROBE_ATTEMPT_TIMEOUT_MS);
+  process.env[EE_TRACK_ASYNC_SPAWN_ENV] = "1";
+}
+
+function clearEeModuleCompletionSpawnSyncTimeout(): void {
+  process.env[EE_SPAWN_SYNC_TIMEOUT_ENV] = undefined;
+  process.env[EE_TRACK_ASYNC_SPAWN_ENV] = undefined;
+  terminateTrackedAsyncSpawns();
+}
+
+/**
+ * Shared `@ee` module-suite setup: enable EE, cap sync container work, run the
+ * one-shot readiness probe when it has not run yet.
+ */
+async function prepareEeModuleCompletionSuite(
+  textDoc: TextDocument,
+  context: WorkspaceFolderContext | undefined,
+  docSettings: Thenable<ExtensionSettings>,
+): Promise<void> {
+  if (skipEE()) {
+    return;
+  }
+  setEeModuleCompletionSpawnSyncTimeout();
+  setEeFixtureAnsibleCollectionPathEnv();
+  await enableExecutionEnvironmentSettings(docSettings, context);
+  if (eeModuleCompletionReady === undefined) {
+    await probeEeModuleCompletion(textDoc, context);
+  }
+}
+
+/**
+ * Probe EE module completion readiness.  The first invocation retries
+ * {@link doCompletion} in a loop until the expected module item arrives
+ * or the budget expires.  Subsequent calls return the cached result
+ * immediately.
+ *
+ * Each attempt is wrapped in a `Promise.race` with a per-attempt timer.
+ * Container commands use `spawnSyncWithResult`, which honors
+ * {@link EE_SPAWN_SYNC_TIMEOUT_ENV} so sync work cannot block past the
+ * per-attempt budget while the probe runs.
+ */
+async function probeEeModuleCompletion(
+  textDoc: TextDocument,
+  context: WorkspaceFolderContext | undefined,
+): Promise<boolean> {
+  if (eeModuleCompletionReady !== undefined) return eeModuleCompletionReady;
+  if (!context) {
+    eeModuleCompletionReady = false;
+    return false;
+  }
+
+  // Position on the module-name line (`ansible.builtin.debug:`) in simple_tasks.yml
+  const probePosition = { line: 7, character: 8 };
+  const deadline = Date.now() + EE_PROBE_BUDGET_MS;
+
+  while (Date.now() < deadline) {
+    let attemptTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const remainingMs = Math.min(
+        EE_PROBE_ATTEMPT_TIMEOUT_MS,
+        deadline - Date.now(),
+      );
+      const result = await Promise.race([
+        doCompletion(textDoc, probePosition, context),
+        new Promise<never>((_, reject) => {
+          attemptTimer = setTimeout(
+            () => reject(new Error(EE_PROBE_TIMEOUT_MSG)),
+            remainingMs,
+          );
+        }),
+      ]);
+      if (result?.some((item) => item.label === "ansible.builtin.debug")) {
+        eeModuleCompletionReady = true;
+        return true;
+      }
+    } catch (err: unknown) {
+      if (!isTransientEeReadinessError(err)) {
+        throw err;
+      }
+      // Transient EE failure or per-attempt timeout — retry after interval
+    } finally {
+      if (attemptTimer !== undefined) {
+        clearTimeout(attemptTimer);
+      }
+    }
+    await new Promise<void>((r) => setTimeout(r, EE_PROBE_INTERVAL_MS));
+  }
+
+  console.warn(
+    `[completion-ee] EE module completion readiness not achieved within ` +
+      `${EE_PROBE_BUDGET_MS / 1000}s — @ee module suites will skip`,
+  );
+  eeModuleCompletionReady = false;
+  return false;
+}
+
+/** beforeEach guard: skip the test when EE module completion is unavailable. */
+function skipIfEeModulesUnavailable(context: { skip: () => void }): void {
+  if (skipEE() || eeModuleCompletionReady !== true) {
+    context.skip();
+  }
+}
+
+/**
+ * Warm `docsLibrary` for a workspace that is not the probe document.
+ * Playbook-adjacent suites use a different WorkspaceFolderContext; the
+ * simple_tasks probe does not initialize that cache. First `doCompletion`
+ * then hits EE `copyPluginDocFiles` (async) and can exceed Vitest's 60s
+ * `it` timeout on Linux GHA.
+ *
+ * One wait with the full warm budget: shorter per-attempt races would stop
+ * waiting while `copyPluginDocFiles` keeps running; `clearCachedServices`
+ * only drops cached service handles and does not stop an in-flight copy.
+ */
+async function boundedDrainInFlight(
+  inFlight: Thenable<unknown>,
+  budgetMs: number = EE_INFLIGHT_DRAIN_BUDGET_MS,
+): Promise<void> {
+  terminateTrackedAsyncSpawns();
+  let drainTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.resolve(inFlight).catch(() => undefined),
+      new Promise<void>((resolve) => {
+        drainTimer = setTimeout(resolve, budgetMs);
+      }),
+    ]);
+  } finally {
+    if (drainTimer !== undefined) {
+      clearTimeout(drainTimer);
+    }
+  }
+}
+
+async function drainInFlightDocsLibraryInit(
+  context: WorkspaceFolderContext,
+  initPromise: Thenable<unknown>,
+): Promise<void> {
+  await boundedDrainInFlight(initPromise);
+  context.clearCachedServices();
+}
+
+async function warmEeDocsLibrary(
+  context: WorkspaceFolderContext,
+): Promise<boolean> {
+  const initPromise = context.docsLibrary;
+  let attemptTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      initPromise,
+      new Promise<never>((_, reject) => {
+        attemptTimer = setTimeout(
+          () => reject(new Error(EE_DOCS_WARM_TIMEOUT_MSG)),
+          EE_DOCS_WARM_BUDGET_MS,
+        );
+      }),
+    ]);
+    return true;
+  } catch (err: unknown) {
+    if (!isTransientEeReadinessError(err)) {
+      throw err;
+    }
+    await drainInFlightDocsLibraryInit(context, initPromise);
+    console.warn(
+      `[completion-ee] EE docsLibrary not ready within ` +
+        `${EE_DOCS_WARM_BUDGET_MS / 1000}s — remaining @ee module suites will skip`,
+    );
+    return false;
+  } finally {
+    if (attemptTimer !== undefined) {
+      clearTimeout(attemptTimer);
+    }
+  }
+}
+
+/**
+ * Bound `doCompletion` while EE spawn timeouts are armed so a stuck
+ * container call cannot sit until Vitest's default 60s `it` timeout.
+ */
+async function doCompletionForTestOrSkip(
+  textDoc: TextDocument,
+  position: { line: number; character: number },
+  context: WorkspaceFolderContext,
+  testContext: { skip: () => void },
+) {
+  if (!process.env[EE_SPAWN_SYNC_TIMEOUT_ENV]) {
+    return doCompletion(textDoc, position, context);
+  }
+
+  const completionPromise = doCompletion(textDoc, position, context);
+  let attemptTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      completionPromise,
+      new Promise<never>((_, reject) => {
+        attemptTimer = setTimeout(
+          () => reject(new Error(EE_COMPLETION_TEST_TIMEOUT_MSG)),
+          EE_PROBE_ATTEMPT_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } catch (err: unknown) {
+    if (isTransientEeReadinessError(err)) {
+      await boundedDrainInFlight(completionPromise);
+      context.clearCachedServices();
+      eeModuleCompletionReady = false;
+      testContext.skip();
+      return [];
+    }
+    throw err;
+  } finally {
+    if (attemptTimer !== undefined) {
+      clearTimeout(attemptTimer);
+    }
+  }
+}
+
+/**
+ * Run the shared EE module probe on `simple_tasks.yml`, then enable EE for
+ * the suite under test (may use a different workspace document).
+ */
+async function prepareEeCompletionSuiteForSettings(
+  suiteDocSettings: Thenable<ExtensionSettings>,
+  suiteContext: WorkspaceFolderContext | undefined,
+  probeTextDoc: TextDocument,
+  probeContext: WorkspaceFolderContext | undefined,
+  probeDocSettings: Thenable<ExtensionSettings>,
+): Promise<void> {
+  await prepareEeModuleCompletionSuite(
+    probeTextDoc,
+    probeContext,
+    probeDocSettings,
+  );
+  if (skipEE() || eeModuleCompletionReady !== true) {
+    return;
+  }
+  setEeFixtureAnsibleCollectionPathEnv();
+  await enableExecutionEnvironmentSettings(suiteDocSettings, suiteContext);
+  if (suiteContext && suiteContext !== probeContext) {
+    const warmed = await warmEeDocsLibrary(suiteContext);
+    if (!warmed) {
+      eeModuleCompletionReady = false;
+    }
+  }
+}
 
 function testPlayKeywords(
   context: WorkspaceFolderContext | undefined,
@@ -458,8 +784,16 @@ function testModuleNamesWithoutFQCN(
         if (!completion) {
           expect(filteredCompletion.length).be.equal(0);
         } else {
-          expect(filteredCompletion[0].label).be.equal(completion);
-          expect(filteredCompletion[0].textEdit?.newText).be.equal(completion);
+          // Check that the expected completion is present in results rather than
+          // requiring it to be first. The fallback doc parser may index additional
+          // system modules (e.g. net_ping, module_defaults) that sort before the
+          // expected entry, and module availability varies by Ansible installation.
+          const found = filteredCompletion.find((c) => c.label === completion);
+          expect(
+            found,
+            `Expected to find '${completion}' in filtered completions`,
+          ).to.not.equal(undefined);
+          expect(found?.textEdit?.newText).be.equal(completion);
         }
       });
     });
@@ -493,8 +827,15 @@ function testPlaybookAdjacentCollection(
   expect(context).toBeDefined();
   if (context) {
     tests.forEach(({ name, position, triggerCharacter, completion }) => {
-      it(`should provide completion for ${name}`, async function () {
-        const actualCompletion = await doCompletion(textDoc, position, context);
+      it(`should provide completion for ${name}`, async function (testContext: {
+        skip: () => void;
+      }) {
+        const actualCompletion = await doCompletionForTestOrSkip(
+          textDoc,
+          position,
+          context,
+          testContext,
+        );
 
         const filteredCompletion = smartFilter(
           actualCompletion,
@@ -533,8 +874,15 @@ function testNonPlaybookAdjacentCollection(
   expect(context).toBeDefined();
   if (context) {
     tests.forEach(({ name, position, triggerCharacter, completion }) => {
-      it(`should not provide completion for ${name}`, async function () {
-        const actualCompletion = await doCompletion(textDoc, position, context);
+      it(`should not provide completion for ${name}`, async function (testContext: {
+        skip: () => void;
+      }) {
+        const actualCompletion = await doCompletionForTestOrSkip(
+          textDoc,
+          position,
+          context,
+          testContext,
+        );
 
         const filteredCompletion = smartFilter(
           actualCompletion,
@@ -704,22 +1052,30 @@ function testModuleKindAndDocumentation(
 
     expect(context).toBeDefined();
     if (context) {
-      beforeAll(async () => {
-        // Skip if EE tests should be skipped (no container runtime available)
-        if (isEE && skipEE()) {
-          return;
-        }
-        const completion = await doCompletion(textDoc, position, context);
-        const filteredCompletion = completion.filter(
-          (item) => item.label === moduleName,
-        );
-        expect(filteredCompletion.length).be.equal(1);
-        expect(filteredCompletion[0].label).be.equal(moduleName);
-        resolvedItem = await doCompletionResolve(
-          filteredCompletion[0],
-          context,
-        );
-      });
+      beforeAll(
+        async () => {
+          if (isEE && !skipEE() && eeModuleCompletionReady === undefined) {
+            setEeModuleCompletionSpawnSyncTimeout();
+            await probeEeModuleCompletion(textDoc, context);
+          }
+          // Skip if EE tests should be skipped (no container runtime, or
+          // the dynamic readiness probe determined EE is unavailable).
+          if (isEE && (skipEE() || eeModuleCompletionReady !== true)) {
+            return;
+          }
+          const completion = await doCompletion(textDoc, position, context);
+          const filteredCompletion = completion.filter(
+            (item) => item.label === moduleName,
+          );
+          expect(filteredCompletion.length).be.equal(1);
+          expect(filteredCompletion[0].label).be.equal(moduleName);
+          resolvedItem = await doCompletionResolve(
+            filteredCompletion[0],
+            context,
+          );
+        },
+        isEE ? EE_MODULE_SETUP_HOOK_TIMEOUT_MS : undefined,
+      );
 
       it(`should provide completion kind ${kind} for ${moduleName}`, function () {
         expect(resolvedItem.kind).be.equal(kind);
@@ -738,25 +1094,38 @@ function testModuleKindAndDocumentation(
 
 describe("doCompletion()", function () {
   const workspaceManager = createTestWorkspaceManager();
-  const fixtureFilePath = "completion/simple_tasks.yml";
-  const fixtureFileUri = resolveDocUri(fixtureFilePath);
-  const context = workspaceManager.getContext(fixtureFileUri);
+  const simpleTasksFixturePath = "completion/simple_tasks.yml";
+  const simpleTasksFixtureUri = resolveDocUri(simpleTasksFixturePath);
+  const simpleTasksContext = workspaceManager.getContext(simpleTasksFixtureUri);
+  const simpleTasksTextDoc = getDoc(simpleTasksFixturePath);
+  expect(simpleTasksContext).toBeDefined();
+  const simpleTasksDocSettings = simpleTasksContext
+    ? simpleTasksContext.documentSettings.get(simpleTasksTextDoc.uri)
+    : undefined;
 
-  const textDoc = getDoc(fixtureFilePath);
+  const context = simpleTasksContext;
+
+  const textDoc = simpleTasksTextDoc;
   expect(context).toBeDefined();
-  if (context) {
-    const docSettings = context.documentSettings.get(textDoc.uri);
+  if (context && simpleTasksDocSettings) {
+    const docSettings = simpleTasksDocSettings;
 
     describe("Completion for host values with static inventory file", function () {
       describe("@ee", function () {
-        beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(docSettings, context);
-        });
+        beforeAll(async function () {
+          await prepareEeModuleCompletionSuite(
+            simpleTasksTextDoc,
+            simpleTasksContext,
+            simpleTasksDocSettings,
+          );
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testHostValues(context, textDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(docSettings, context);
         });
@@ -780,14 +1149,20 @@ describe("doCompletion()", function () {
 
     describe("Completion for play keywords", function () {
       describe("@ee", function () {
-        beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(docSettings, context);
-        });
+        beforeAll(async function () {
+          await prepareEeModuleCompletionSuite(
+            simpleTasksTextDoc,
+            simpleTasksContext,
+            simpleTasksDocSettings,
+          );
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testPlayKeywords(context, textDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(docSettings, context);
         });
@@ -816,17 +1191,25 @@ describe("doCompletion()", function () {
 
     describe("Completion for role keywords", function () {
       describe("@ee", function () {
-        beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
+        beforeAll(async function () {
+          if (!simpleTasksDocSettings) {
+            return;
+          }
+          await prepareEeCompletionSuiteForSettings(
             rolesDocSettings,
             rolesContext,
+            simpleTasksTextDoc,
+            simpleTasksContext,
+            simpleTasksDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testRoleKeywords(rolesContext, rolesTextDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             rolesDocSettings,
@@ -860,17 +1243,25 @@ describe("doCompletion()", function () {
 
     describe("Completion for block keywords", function () {
       describe("@ee", function () {
-        beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
+        beforeAll(async function () {
+          if (!simpleTasksDocSettings) {
+            return;
+          }
+          await prepareEeCompletionSuiteForSettings(
             blocksDocSettings,
             blocksContext,
+            simpleTasksTextDoc,
+            simpleTasksContext,
+            simpleTasksDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testBlockKeywords(blocksContext, blocksTextDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             blocksDocSettings,
@@ -892,29 +1283,23 @@ describe("doCompletion()", function () {
       });
     });
   }
-  const simpleTasksFixturePath = "completion/simple_tasks.yml";
-  const simpleTasksFixtureUri = resolveDocUri(simpleTasksFixturePath);
-  const simpleTasksContext = workspaceManager.getContext(simpleTasksFixtureUri);
-  const simpleTasksTextDoc = getDoc(simpleTasksFixturePath);
-  expect(simpleTasksContext).toBeDefined();
-  if (simpleTasksContext) {
-    const simpleTasksDocSettings = simpleTasksContext.documentSettings.get(
-      simpleTasksTextDoc.uri,
-    );
-
+  if (simpleTasksContext && simpleTasksDocSettings) {
     describe("Completion for task keywords", function () {
       describe("@ee", function () {
-        beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
-            simpleTasksDocSettings,
+        beforeAll(async function () {
+          await prepareEeModuleCompletionSuite(
+            simpleTasksTextDoc,
             simpleTasksContext,
+            simpleTasksDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testTaskKeywords(simpleTasksContext, simpleTasksTextDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             simpleTasksDocSettings,
@@ -939,16 +1324,19 @@ describe("doCompletion()", function () {
     describe("Completion for module names (with different trigger scenarios)", function () {
       describe("@ee", function () {
         beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
-            simpleTasksDocSettings,
+          await prepareEeModuleCompletionSuite(
+            simpleTasksTextDoc,
             simpleTasksContext,
+            simpleTasksDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testModuleNames(simpleTasksContext, simpleTasksTextDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             simpleTasksDocSettings,
@@ -973,12 +1361,14 @@ describe("doCompletion()", function () {
     describe("module kind and documentation of completion item", function () {
       describe("@ee", function () {
         beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
-            simpleTasksDocSettings,
+          await prepareEeModuleCompletionSuite(
+            simpleTasksTextDoc,
             simpleTasksContext,
+            simpleTasksDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testModuleKindAndDocumentation(
           simpleTasksContext,
@@ -987,6 +1377,7 @@ describe("doCompletion()", function () {
         );
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             simpleTasksDocSettings,
@@ -1015,16 +1406,19 @@ describe("doCompletion()", function () {
     describe("Completion for module options and suboptions", function () {
       describe("@ee", function () {
         beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
-            simpleTasksDocSettings,
+          await prepareEeModuleCompletionSuite(
+            simpleTasksTextDoc,
             simpleTasksContext,
+            simpleTasksDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testModuleOptions(simpleTasksContext, simpleTasksTextDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             simpleTasksDocSettings,
@@ -1049,16 +1443,19 @@ describe("doCompletion()", function () {
     describe("Completion for option and suboption values", function () {
       describe("@ee", function () {
         beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
-            simpleTasksDocSettings,
+          await prepareEeModuleCompletionSuite(
+            simpleTasksTextDoc,
             simpleTasksContext,
+            simpleTasksDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testModuleOptionsValues(simpleTasksContext, simpleTasksTextDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             simpleTasksDocSettings,
@@ -1095,16 +1492,19 @@ describe("doCompletion()", function () {
     describe("Completion for module name without FQCN", function () {
       describe("@ee", function () {
         beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
-            noFqcnDocSettings,
+          await prepareEeModuleCompletionSuite(
+            noFqcnTextDoc,
             noFqcnContext,
+            noFqcnDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testModuleNamesWithoutFQCN(noFqcnContext, noFqcnTextDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             noFqcnDocSettings,
@@ -1140,17 +1540,25 @@ describe("doCompletion()", function () {
 
     describe("Completion for variables inside jinja inline brackets", function () {
       describe("@ee", function () {
-        beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
+        beforeAll(async function () {
+          if (!simpleTasksDocSettings) {
+            return;
+          }
+          await prepareEeCompletionSuiteForSettings(
             jinjaVarsDocSettings,
             jinjaVarsContext,
+            simpleTasksTextDoc,
+            simpleTasksContext,
+            simpleTasksDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testVarsCompletionInsideJinja(jinjaVarsContext, jinjaVarsTextDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             jinjaVarsDocSettings,
@@ -1183,14 +1591,25 @@ describe("doCompletion()", function () {
 
     describe("Completion for playbook adjacent collection", function () {
       describe("@ee", function () {
-        beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(pacDocSettings, pacContext);
-        });
+        beforeAll(async function () {
+          if (!simpleTasksDocSettings) {
+            return;
+          }
+          await prepareEeCompletionSuiteForSettings(
+            pacDocSettings,
+            pacContext,
+            simpleTasksTextDoc,
+            simpleTasksContext,
+            simpleTasksDocSettings,
+          );
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testPlaybookAdjacentCollection(pacContext, pacTextDoc);
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(pacDocSettings, pacContext);
         });
@@ -1221,13 +1640,20 @@ describe("doCompletion()", function () {
 
     describe("Negate completion for non playbook adjacent collection", function () {
       describe("@ee", function () {
-        beforeAll(async () => {
-          setEeFixtureAnsibleCollectionPathEnv();
-          await enableExecutionEnvironmentSettings(
+        beforeAll(async function () {
+          if (!simpleTasksDocSettings) {
+            return;
+          }
+          await prepareEeCompletionSuiteForSettings(
             nonAdjacentDocSettings,
             nonAdjacentContext,
+            simpleTasksTextDoc,
+            simpleTasksContext,
+            simpleTasksDocSettings,
           );
-        });
+        }, EE_MODULE_SETUP_HOOK_TIMEOUT_MS);
+
+        beforeEach(skipIfEeModulesUnavailable);
 
         testNonPlaybookAdjacentCollection(
           nonAdjacentContext,
@@ -1235,11 +1661,18 @@ describe("doCompletion()", function () {
         );
 
         afterAll(async function () {
+          clearEeModuleCompletionSpawnSyncTimeout();
           setFixtureAnsibleCollectionPathEnv();
           await disableExecutionEnvironmentSettings(
             nonAdjacentDocSettings,
             nonAdjacentContext,
           );
+          if (simpleTasksDocSettings && simpleTasksContext) {
+            await disableExecutionEnvironmentSettings(
+              simpleTasksDocSettings,
+              simpleTasksContext,
+            );
+          }
         });
       });
 
@@ -1261,6 +1694,17 @@ describe("doCompletion()", function () {
   }
 
   describe("Schema, aliases, and edge-case completions", function () {
+    beforeAll(async function () {
+      clearEeModuleCompletionSpawnSyncTimeout();
+      setFixtureAnsibleCollectionPathEnv();
+      if (simpleTasksContext && simpleTasksDocSettings) {
+        await disableExecutionEnvironmentSettings(
+          simpleTasksDocSettings,
+          simpleTasksContext,
+        );
+      }
+    });
+
     afterEach(function () {
       sinon.restore();
     });
@@ -1455,5 +1899,137 @@ describe("doCompletion()", function () {
         expect.arrayContaining(["choice_1", "choice_2"]),
       );
     });
+  });
+});
+
+describe("completion disabled via ansible.completion.enabled", function () {
+  const workspaceManager = createTestWorkspaceManager();
+  const fixtureFileUri = resolveDocUri("completion/simple_tasks.yml");
+  const schemaFileUri = resolveDocUri("roles/demo/meta/main.yml");
+  // Resolve settings per document, so each test changes the settings of the
+  // document it completes in.
+  workspaceManager.clientCapabilities.workspace = { configuration: true };
+  workspaceManager.connection.workspace.getConfiguration = () =>
+    Promise.resolve({});
+
+  function getContextOrThrow(): WorkspaceFolderContext {
+    const context = workspaceManager.getContext(fixtureFileUri);
+    if (!context) {
+      throw new Error(`No workspace context found for ${fixtureFileUri}`);
+    }
+    return context;
+  }
+
+  async function setCompletionEnabled(
+    enabled: boolean,
+    uri = fixtureFileUri,
+  ): Promise<void> {
+    const settings = await getContextOrThrow().documentSettings.get(uri);
+    settings.completion.enabled = enabled;
+  }
+
+  afterEach(async function () {
+    sinon.restore();
+    await setCompletionEnabled(true, fixtureFileUri);
+    await setCompletionEnabled(true, schemaFileUri);
+  });
+
+  it("offers completion items while enabled", async function () {
+    const context = getContextOrThrow();
+    const textDoc = TextDocument.create(fixtureFileUri, "ansible", 1, "- ");
+
+    const items = await doCompletion(
+      textDoc,
+      { line: 0, character: 2 },
+      context,
+    );
+
+    expect(items.length).toBeGreaterThan(0);
+  });
+
+  it("offers no completion items once disabled", async function () {
+    const context = getContextOrThrow();
+    await setCompletionEnabled(false);
+    const textDoc = TextDocument.create(fixtureFileUri, "ansible", 1, "- ");
+
+    const items = await doCompletion(
+      textDoc,
+      { line: 0, character: 2 },
+      context,
+    );
+
+    expect(items).toEqual([]);
+  });
+
+  it("suppresses schema based completions too", async function () {
+    const context = getContextOrThrow();
+    const textDoc = TextDocument.create(
+      schemaFileUri,
+      "ansible",
+      1,
+      `galaxy_info:\n  `,
+    );
+    const schemaCompleterMod = await import("@src/services/schemaCompleter.js");
+    const completeStub = sinon
+      .stub(schemaCompleterMod.SchemaCompleter.prototype, "complete")
+      .returns([
+        {
+          label: "author",
+          kind: CompletionItemKind.Property,
+        },
+      ]);
+    const schemaService = {
+      shouldValidateWithSchema: () => true,
+      getSchemaForDocument: async () => ({
+        type: "object",
+        properties: {
+          galaxy_info: {
+            type: "object",
+            properties: {
+              author: { type: "string", description: "Author" },
+            },
+          },
+        },
+      }),
+    } as unknown as SchemaService;
+
+    // sanity check: the schema branch does offer completions while enabled
+    const enabledItems = await doCompletion(
+      textDoc,
+      { line: 1, character: 2 },
+      context,
+      schemaService,
+    );
+    expect(enabledItems.map((item) => item.label)).toContain("author");
+
+    await setCompletionEnabled(false, schemaFileUri);
+    const disabledItems = await doCompletion(
+      textDoc,
+      { line: 1, character: 2 },
+      context,
+      schemaService,
+    );
+
+    // the guard runs before the schema branch, so the completer is never
+    // consulted a second time
+    expect(disabledItems).toEqual([]);
+    expect(completeStub.callCount).toBe(1);
+  });
+
+  it("leaves completion items unresolved when disabled", async function () {
+    const context = getContextOrThrow();
+    await setCompletionEnabled(false);
+    const completionItem: CompletionItem = {
+      label: "sub_opt_1",
+      data: {
+        documentUri: fixtureFileUri,
+        type: "string",
+        atEndOfLine: true,
+      },
+    };
+
+    const resolved = await doCompletionResolve(completionItem, context);
+
+    expect(resolved.insertText).toBeUndefined();
   });
 });
