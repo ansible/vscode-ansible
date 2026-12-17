@@ -1,0 +1,59 @@
+version: "1"
+forge: github
+kill_switch: false
+runtime: pi
+roles: [coder, review]
+artifacts:
+  content: none
+progress:
+  verbosity: quiet
+tracker:
+  github:
+    allowed_targets:
+      orgs: []
+      repos: []
+allowed_remote_resources:
+  - https://raw.githubusercontent.com/fullsend-ai/agents/2bef15b529fdc7278c4c54333c5073bb4b650675/
+agents:
+  - name: code
+    source: https://raw.githubusercontent.com/fullsend-ai/agents/2bef15b529fdc7278c4c54333c5073bb4b650675/harness/code.yaml#sha256=2a6eae4f1d0090bb72897b0376ec3e26a8df4fff7ed247de1fe015f2f26b94fe
+    enabled: true
+    effort: medium
+    harness:
+      timeout_minutes: 30
+      allow_runtime_fetch: false
+      env:
+        runner: { GITHUB_SIGNED_COMMITS: "true" }
+        sandbox: { TIMEOUT_SECONDS: "1800" }
+  - name: review
+    source: https://raw.githubusercontent.com/fullsend-ai/agents/2bef15b529fdc7278c4c54333c5073bb4b650675/harness/review.yaml#sha256=2504027fd2f61d68d3c208027f96b28a96456a2e24a295724a6840ad0b587653
+    enabled: true
+    effort: medium
+    # Named overrides take precedence over the reviewers' own model defaults.
+    subagents:
+      correctness: anthropic-vertex/claude-sonnet-4-6
+      challenger: anthropic-vertex/claude-sonnet-4-6
+      security: anthropic-vertex/claude-sonnet-4-6
+    harness:
+      post_script: scripts/advisory.sh
+      allow_runtime_fetch: false
+      env:
+        runner: { REVIEW_CLOSE_ON_REJECT: "false" }
+  - name: triage
+    effort: low
+    enabled: false
+  - name: fix
+    source: https://raw.githubusercontent.com/fullsend-ai/agents/2bef15b529fdc7278c4c54333c5073bb4b650675/harness/fix.yaml#sha256=db09b72c3f96413753890b764ebbe89fec9fd3e89d4361d954bde7252dc60a8c
+    enabled: true
+    effort: medium
+    harness:
+      # Fullsend retains only the final checkout for publication.
+      validation_loop:
+        max_iterations: 1
+      allow_runtime_fetch: false
+      env:
+        runner: { GITHUB_SIGNED_COMMITS: "true" }
+  - name: retro
+    enabled: false
+  - name: prioritize
+    enabled: false
