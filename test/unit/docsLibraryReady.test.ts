@@ -1,17 +1,17 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 import {
   makeDocsLibraryReadyHandler,
   type DocsLibraryReadyParams,
 } from "@src/extension";
 
 describe("makeDocsLibraryReadyHandler", () => {
-  let resolve: ReturnType<typeof vi.fn>;
-  let setReady: ReturnType<typeof vi.fn>;
+  let resolve: Mock<() => void>;
+  let setReady: Mock<() => void>;
   let handler: (payload: DocsLibraryReadyParams) => void;
 
   beforeEach(() => {
-    resolve = vi.fn();
-    setReady = vi.fn();
+    resolve = vi.fn<() => void>();
+    setReady = vi.fn<() => void>();
     handler = makeDocsLibraryReadyHandler({ resolve, setReady });
   });
 
