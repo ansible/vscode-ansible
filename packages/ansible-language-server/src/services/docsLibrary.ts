@@ -62,8 +62,19 @@ export class DocsLibrary {
       for (const collectionsPath of ansibleConfig.collections_paths) {
         await this.findDocumentationInCollectionsPath(collectionsPath);
       }
+      const success =
+        !settings.executionEnvironment.enabled || this.modules.size > 0;
+      if (settings.executionEnvironment.enabled && this.modules.size === 0) {
+        this.connection.console.warn(
+          "Execution environment enabled, but no modules were indexed.",
+        );
+        this.connection.window.showWarningMessage(
+          "Execution environment docs failed to load: no modules indexed.",
+        );
+      }
       void this.connection.sendNotification("ansible/docsLibraryReady", {
         modulesCount: this.modules.size,
+        success,
       });
     } catch (error) {
       if (error instanceof Error) {
