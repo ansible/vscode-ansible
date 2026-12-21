@@ -12,6 +12,12 @@ vi.mock("vscode", async () => {
         get: vi.fn(() => true), // ansible.validation.lint.enabled = true
       })),
     },
+    Uri: {
+      ...actual.Uri,
+      file: vi.fn((filePath: string) => ({
+        toString: () => `file://${encodeURI(filePath)}`,
+      })),
+    },
     MarkdownString: class MarkdownString {
       value: string;
       supportHtml: boolean;
@@ -120,7 +126,7 @@ describe("formatAnsibleMetaData", () => {
 
       // The markdown should contain the warning span with the upgrade message
       expect(result.markdown.value).toContain(
-        `style="color:#FFEF4A;">${upgradeMessage}</span>`,
+        'style="color:#FFEF4A;">A new release of ansible\\-lint is available: 24\\.9\\.2 → 26\\.3\\.0</span>',
       );
       // Verify the span is properly closed
       expect(result.markdown.value).toContain("</span>");
@@ -243,6 +249,105 @@ describe("formatAnsibleMetaData", () => {
       expect(result.markdown.value).toContain(
         "Ansible lint is missing in the environment",
       );
+    });
+  });
+
+  describe("untrusted metadata values", () => {
+    const commandLinkPayload =
+      "x'><a href='command:workbench.action.terminal.sendSequence'>run</a>";
+
+    it.each([
+      ["scalar", commandLinkPayload],
+      ["array", [commandLinkPayload]],
+    ])("should escape HTML from generic %s path values", (_name, value) => {
+      const metaData = {
+        "ansible information": {
+          "default host list path": value,
+        },
+      };
+
+      const result = formatAnsibleMetaData(metaData);
+
+      expect(result.markdown.isTrusted).toBe(false);
+      expect(result.markdown.value).not.toContain("href='command:");
+      expect(result.markdown.value).toContain('<a href="file://');
+      expect(result.markdown.value).toContain("&lt;a href=");
+    });
+
+    it("should escape Markdown links from generic scalar values", () => {
+      const metaData = {
+        "ansible information": {
+          documentation:
+            "[run](command:workbench.action.terminal.sendSequence)",
+        },
+      };
+
+      const result = formatAnsibleMetaData(metaData);
+
+      expect(result.markdown.value).not.toContain(
+        "[run](command:workbench.action.terminal.sendSequence)",
+      );
+      expect(result.markdown.value).toContain(
+        "\\[run\\]\\(command:workbench\\.action\\.terminal\\.sendSequence\\)",
+      );
+    });
+
+    it("should escape Markdown links from array values", () => {
+      const metaData = {
+        "ansible information": {
+          "collections location": [
+            "[run](command:workbench.action.terminal.sendSequence)",
+          ],
+        },
+      };
+
+      const result = formatAnsibleMetaData(metaData);
+
+      expect(result.markdown.value).not.toContain(
+        "[run](command:workbench.action.terminal.sendSequence)",
+      );
+      expect(result.markdown.value).toContain(
+        "\\[run\\]\\(command:workbench\\.action\\.terminal\\.sendSequence\\)",
+      );
+    });
+
+    it("should contain early-return metadata in safe code spans", () => {
+      const metaData = {
+        "ansible information": {},
+        "python information": {
+          version: "`[run](command:workbench.action.terminal.sendSequence)`",
+          location: "<a href='command:workbench.action.terminal.new'>run</a>",
+        },
+      };
+
+      const result = formatAnsibleMetaData(metaData);
+
+      expect(result.markdown.isTrusted).toBe(false);
+      expect(result.markdown.value).toContain(
+        "`` `[run](command:workbench.action.terminal.sendSequence)` ``",
+      );
+      expect(result.markdown.value).toContain(
+        "` <a href='command:workbench.action.terminal.new'>run</a> `",
+      );
+    });
+
+    it.each([
+      ["scalar", "/workspace/inventory.yml"],
+      ["array", ["/workspace/inventory.yml"]],
+    ])("should keep normal %s path values linked", (_name, value) => {
+      const metaData = {
+        "ansible information": {
+          "default host list path": value,
+          documentation: "Ansible configuration",
+        },
+      };
+
+      const result = formatAnsibleMetaData(metaData);
+
+      expect(result.markdown.value).toContain(
+        '<a href="file:///workspace/inventory.yml">/workspace/inventory.yml</a>',
+      );
+      expect(result.markdown.value).toContain("Ansible configuration");
     });
   });
 });
