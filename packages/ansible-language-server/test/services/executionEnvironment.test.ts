@@ -154,6 +154,81 @@ describe("@ee", () => {
       expect(result).toBeUndefined();
     });
 
+    it("maps Windows mounts and config paths to Linux arguments", () => {
+      const ee = new ExecutionEnvironment(
+        mockConnection as unknown as Connection,
+        {
+          ...mockContext,
+          workspaceFolder: { uri: "file:///C:/my%20project" },
+        } as unknown as WorkspaceFolderContext,
+      );
+      ee.isServiceInitialized = true;
+      (ee as any)._container_engine = "docker";
+      (ee as any)._container_image = "test-image";
+      const config = "D:\\shared settings\\ansible.cfg";
+      const args = ee.wrapContainerArgs(
+        "ansible --version",
+        new Set(["c:\\my project", config]),
+        { ANSIBLE_CONFIG: config },
+      );
+      expect(args?.[args.indexOf("--workdir") + 1]).toBe("/mnt/c/my project");
+      expect(args).toContain("c:\\my project:/mnt/c/my project");
+      expect(args?.filter((arg) => arg === "-v")).toHaveLength(2);
+      expect(args).toContain(config + ":/mnt/d/shared settings/ansible.cfg");
+      expect(args).toContain(
+        "ANSIBLE_CONFIG=/mnt/d/shared settings/ansible.cfg",
+      );
+    });
+
+    it("normalizes service URI-path mounts before mapping and deduplication", () => {
+      const ee = new ExecutionEnvironment(
+        mockConnection as unknown as Connection,
+        {
+          ...mockContext,
+          workspaceFolder: { uri: "file:///C:/my%20project" },
+        } as unknown as WorkspaceFolderContext,
+      );
+      ee.isServiceInitialized = true;
+      (ee as any)._container_engine = "docker";
+      (ee as any)._container_image = "test-image";
+      const args = ee.wrapContainerArgs(
+        "ansible --version",
+        new Set(["/C:/my project", "/D:/shared settings", "/tmp"]),
+      );
+      expect(args).toContain("c:\\my project:/mnt/c/my project");
+      expect(args).toContain("d:\\shared settings:/mnt/d/shared settings");
+      expect(args).toContain("/tmp:/tmp");
+      expect(args?.some((arg) => arg.startsWith("/C:"))).toBe(false);
+      expect(args?.some((arg) => arg.startsWith("/D:"))).toBe(false);
+      expect(args?.filter((arg) => arg === "-v")).toHaveLength(3);
+    });
+
+    it("maps document and lint config arguments to mounted destinations", () => {
+      const ee = new ExecutionEnvironment(
+        mockConnection as unknown as Connection,
+        {
+          ...mockContext,
+          workspaceFolder: { uri: "file:///C:/my%20project" },
+        } as unknown as WorkspaceFolderContext,
+      );
+      ee.isServiceInitialized = true;
+      (ee as any)._container_engine = "docker";
+      (ee as any)._container_image = "test-image";
+      const args = ee.wrapContainerArgs(
+        'ansible-lint -c "/D:/shared settings/.ansible-lint" "/C:/my project/play.yml"',
+        new Set(["/D:/shared settings", "/C:/my project"]),
+      );
+      expect(args).toContain("d:\\shared settings:/mnt/d/shared settings");
+      expect(args).toContain("c:\\my project:/mnt/c/my project");
+      const image = args?.indexOf("test-image") ?? -1;
+      expect(args?.slice(image + 1)).toEqual([
+        "ansible-lint",
+        "-c",
+        "/mnt/d/shared settings/.ansible-lint",
+        "/mnt/c/my project/play.yml",
+      ]);
+    });
+
     it("should generate a container command string", () => {
       const ee = new ExecutionEnvironment(
         mockConnection as unknown as Connection,
