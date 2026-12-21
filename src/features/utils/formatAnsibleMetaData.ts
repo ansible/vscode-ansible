@@ -1,4 +1,4 @@
-import { MarkdownString, workspace } from "vscode";
+import { MarkdownString, Uri, workspace } from "vscode";
 import * as os from "os";
 import * as path from "path";
 
@@ -18,6 +18,53 @@ function formatMetadataValue(value: unknown): string {
     return String(value);
   }
   return JSON.stringify(value);
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(
+    /[&<>"']/g,
+    (character) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[character] ?? character,
+  );
+}
+
+function escapeMarkdown(value: string): string {
+  return escapeHtml(value).replace(
+    /[\\`*_{}[\]()<>#+\-.!|~]/g,
+    (character) => `\\${character}`,
+  );
+}
+
+function formatInlineCode(value: string): string {
+  const longestBacktickRun = Math.max(
+    0,
+    ...(value.match(/`+/g) ?? []).map((match) => match.length),
+  );
+  const delimiter = "`".repeat(longestBacktickRun + 1);
+  return `${delimiter} ${value} ${delimiter}`;
+}
+
+function createMarkdownString(value: string): MarkdownString {
+  const markdown = new MarkdownString(value, true);
+  markdown.supportHtml = true;
+  markdown.isTrusted = false;
+  return markdown;
+}
+
+function formatPathLink(value: string): string {
+  const resolvedPath =
+    process.platform === "win32"
+      ? path.win32.resolve(value)
+      : path.posix.resolve(value);
+  const uri = escapeHtml(Uri.file(resolvedPath).toString());
+  const label = escapeHtml(getTildePath(value));
+  return `<a href="${uri}">${label}</a>`;
 }
 
 export interface FormattedAnsibleMetaData {
@@ -53,12 +100,12 @@ export function formatAnsibleMetaData(
     );
     if (Object.keys(pythonInfo).length !== 0) {
       const obj = pythonInfo;
-      mdString += `Python version used: \`${String(obj["version"])}\` from \`${String(obj["location"])}\``;
+      mdString += `Python version used: ${formatInlineCode(
+        String(obj["version"]),
+      )} from ${formatInlineCode(String(obj["location"]))}`;
     }
 
-    const markdown = new MarkdownString(mdString, true);
-    markdown.supportHtml = true;
-    markdown.isTrusted = true;
+    const markdown = createMarkdownString(mdString);
 
     return {
       metaData: asRecord(ansibleMetaData),
@@ -102,10 +149,10 @@ export function formatAnsibleMetaData(
     }
     // put a marker stating ansible-lint setting is disabled
     if (mainKey === "ansible-lint information" && !lintEnabled) {
-      mdString += `\n**${mainKey}:** `;
+      mdString += `\n**${escapeMarkdown(mainKey)}:** `;
       mdString += `*<span ${WARNING_STYLE}>(disabled)*\n`;
     } else {
-      mdString += `\n**${mainKey}:** \n`;
+      mdString += `\n**${escapeMarkdown(mainKey)}:** \n`;
     }
 
     const valueObj = section;
@@ -113,23 +160,22 @@ export function formatAnsibleMetaData(
       if (key === "upgrade status") {
         const value = valueObj[key] as string | number | boolean | null;
         if (value != null && String(value).trim().toLowerCase() !== "nil") {
-          mdString += ` <span ${WARNING_STYLE}>${String(value)}</span>`;
+          mdString += ` <span ${WARNING_STYLE}>${escapeMarkdown(
+            String(value),
+          )}</span>`;
         }
         return;
       }
-      mdString += `\n   - ${key}: `;
+      mdString += `\n   - ${escapeMarkdown(key)}: `;
       const value: unknown = valueObj[key];
       if (Array.isArray(value)) {
         value.forEach((val: unknown, index: number) => {
           if (val && val !== "None") {
             const formattedVal = formatMetadataValue(val);
-            if (key.includes("path")) {
-              mdString += `\n       ${
-                index + 1
-              }. <a href='${formattedVal}'>${getTildePath(formattedVal)}</a>`;
-            } else {
-              mdString += `\n       ${index + 1}. ${getTildePath(formattedVal)}`;
-            }
+            const formattedValue = key.includes("path")
+              ? formatPathLink(formattedVal)
+              : escapeMarkdown(getTildePath(formattedVal));
+            mdString += `\n       ${index + 1}. ${formattedValue}`;
           }
           if (index === value.length - 1) {
             mdString += `\n`;
@@ -138,17 +184,21 @@ export function formatAnsibleMetaData(
       } else {
         if (key.includes("path")) {
           const pathValue = formatMetadataValue(value);
-          mdString += `<a href='${pathValue}'>${getTildePath(pathValue)}</a>`;
+          mdString += formatPathLink(pathValue);
         } else if (key.includes("version")) {
           const versionInfo = formatMetadataValue(value).split(/\r?\n/);
-          mdString += `\`${versionInfo[0]}\`\n`;
+          mdString += `${formatInlineCode(versionInfo[0])}\n`;
           if (versionInfo[1]) {
-            mdString += `*<span style="color:${WARNING_COLOR};">${versionInfo[1]}*\n`;
+            mdString += `*<span style="color:${WARNING_COLOR};">${escapeMarkdown(
+              versionInfo[1],
+            )}*\n`;
           }
         } else if (key.includes("location")) {
-          mdString += `${getTildePath(formatMetadataValue(value))}\n`;
+          mdString += `${escapeMarkdown(
+            getTildePath(formatMetadataValue(value)),
+          )}\n`;
         } else {
-          mdString += `${formatMetadataValue(value)}\n`;
+          mdString += `${escapeMarkdown(formatMetadataValue(value))}\n`;
         }
       }
     });
@@ -158,9 +208,7 @@ export function formatAnsibleMetaData(
   });
 
   // markdown conversion
-  const markdown = new MarkdownString(mdString, true);
-  markdown.supportHtml = true;
-  markdown.isTrusted = true;
+  const markdown = createMarkdownString(mdString);
 
   if (!ansibleLintPresent) {
     markdown.appendMarkdown(
