@@ -220,7 +220,7 @@ overrides:
   ws@8: '>=8.17.1'
   undici@8: 8.13.1
   undici: 8.13.1
-  '@electron/get>undici': 8.13.1
+  '@electron/get>undici': 8.14.1
   cheerio>undici: 8.13.1
   wdio-vscode-service>undici: 8.13.1
   hono: '>=4.13.11 <5.0.0'
@@ -7281,6 +7281,10 @@ packages:
     resolution: {integrity: sha512-Kt7EaPjh0s93lJH/PmW3d5rhkcpUa6fS3jqZ7+YGxNd9L7Xy/i827xe4C2uhhq+pJebM4tQOl5AgHmW11G5Skg==}
     engines: {node: '>=22.19.0'}
 
+  undici@8.14.1:
+    resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
+    engines: {node: '>=22.19.0'}
+
   unicorn-magic@0.1.0:
     resolution: {integrity: sha512-lRfVq8fE8gz6QMBuDM6a+LO3IAzTi05H6gCVaUpir2E1Rwpo4ZUog45KpNXKC/Mn3Yb9UDuHumeFTo9iV/D9FQ==}
     engines: {node: '>=18'}
@@ -8167,7 +8171,7 @@ snapshots:
       semver: 7.8.6
       sumchecker: 3.0.1(supports-color@8.1.1)
     optionalDependencies:
-      undici: 8.13.1
+      undici: 8.14.1
     transitivePeerDependencies:
       - supports-color
 
@@ -14958,6 +14962,9 @@ snapshots:
   undici-types@8.9.0: {}
 
   undici@8.13.1: {}
+
+  undici@8.14.1:
+    optional: true
 
   unicorn-magic@0.1.0: {}
 
