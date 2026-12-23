@@ -2,6 +2,7 @@ import { format } from 'util';
 import { MarkupContent, MarkupKind } from 'vscode-languageserver';
 import { parse, toMD } from 'antsibull-docs';
 import type { PluginDoc, PluginOption } from '@ansible/developer-services';
+import { isObject } from './misc';
 
 /**
  * Formats Ansible module documentation as LSP markdown hover content.
@@ -64,12 +65,13 @@ export function formatOption(
         sections.push(`*Default*:\n \`\`\`javascript\n${format(option.default)}\n\`\`\``);
     }
 
-    if (option.choices) {
-        const formatted = option.choices.map((c) => `\`${c}\``);
+    const choices = getChoices(option.choices);
+    if (choices.length > 0) {
+        const formatted = choices.map((c) => `\`${String(c)}\``);
         sections.push(`*Choices*: [${formatted.join(', ')}]`);
     }
 
-    if (option.aliases) {
+    if (Array.isArray(option.aliases) && option.aliases.length > 0) {
         const withBase = [name, ...option.aliases];
         const formatted = withBase.map((a) => `\`${a}\``);
         sections.push(`*Aliases*: [${formatted.join(', ')}]`);
@@ -79,6 +81,18 @@ export function formatOption(
         kind: MarkupKind.Markdown,
         value: sections.join('\n\n'),
     };
+}
+
+/**
+ * Normalizes option choices, which Ansible allows as a list or as a dict that
+ * maps each choice to its description.
+ *
+ * @param choices - Raw choices value from plugin documentation.
+ * @returns The list of choices, empty when there are none.
+ */
+export function getChoices(choices: unknown): unknown[] {
+    if (Array.isArray(choices)) return choices;
+    return isObject(choices) ? Object.keys(choices) : [];
 }
 
 /**

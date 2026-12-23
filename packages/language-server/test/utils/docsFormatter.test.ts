@@ -109,6 +109,22 @@ describe('formatOption', () => {
         expect(result.value).toContain('`absent`');
     });
 
+    it('lists the keys of dict choices', () => {
+        const option = {
+            choices: { present: 'Install it.', absent: ['Remove it.'] },
+        } as unknown as PluginOption;
+        const result = formatOption(option, 'state');
+        expect(result.value).toBe('*Choices*: [`present`, `absent`]');
+    });
+
+    it.each([[[]], [{}], ['present'], [null]])(
+        'omits choices and aliases sections for %j',
+        (value) => {
+            const option = { choices: value, aliases: value } as unknown as PluginOption;
+            expect(formatOption(option, 'state').value).toBe('');
+        },
+    );
+
     it('includes aliases with the base name', () => {
         const option: PluginOption = { aliases: ['pkg', 'package'] };
         const result = formatOption(option, 'name');
