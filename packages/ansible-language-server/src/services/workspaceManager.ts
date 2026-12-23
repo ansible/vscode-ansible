@@ -23,19 +23,17 @@ import { AnsibleInventory } from "@src/services/ansibleInventory.js";
  * Clients such as Zed send `file:///proj/`. Services build file paths as
  * `${folderPath}/${relativePath}`, so a trailing slash produces
  * `file:///proj//file.yml` and diagnostics are published for a URI that
- * does not match the open document. Root paths keep their slash.
+ * does not match the open document. The filesystem root and drive roots keep
+ * exactly one slash, because `c:` without a slash is drive-relative.
  */
 function normalizeWorkspaceFolder(folder: WorkspaceFolder): WorkspaceFolder {
   const parsed = URI.parse(folder.uri);
-  const isRoot = parsed.path === "/" || /^\/[a-zA-Z]:\/$/.test(parsed.path);
-  let end = parsed.path.length;
-  while (!isRoot && end > 1 && parsed.path[end - 1] === "/") {
-    end--;
+  let folderPath = parsed.path.replace(/\/+$/, "");
+  if (folderPath === "" || /^\/[a-zA-Z]:$/.test(folderPath)) {
+    folderPath += "/";
   }
   const folderUri =
-    end < parsed.path.length
-      ? parsed.with({ path: parsed.path.slice(0, end) })
-      : parsed;
+    folderPath === parsed.path ? parsed : parsed.with({ path: folderPath });
   return { ...folder, uri: folderUri.toString() };
 }
 

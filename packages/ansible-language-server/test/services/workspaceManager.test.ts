@@ -74,6 +74,17 @@ describe("WorkspaceManager.getWorkspaceFolder", () => {
     );
   });
 
+  it.each(["file:///c:/", "file:///c://", "file:///c:", "file:///c%3A/"])(
+    "keeps exactly one slash for the drive root %s",
+    (folderUri) => {
+      const manager = managerWith(folderUri);
+      const folder = manager.getWorkspaceFolder("file:///c:/site.yml");
+
+      expect(folder?.uri).toBe("file:///c%3A/");
+      expect(URI.parse(String(folder?.uri)).fsPath).toMatch(/^c:[\\/]$/);
+    },
+  );
+
   it("falls back to the document directory without workspace folders", () => {
     const manager = managerWith();
     logged.length = 0;
@@ -141,4 +152,28 @@ describe("WorkspaceManager.handleWorkspaceChanged", () => {
     );
     expect(logged.at(-1)).toBe("workspace folder explicitly set to /proj");
   });
+
+  it.each([
+    ["file:///proj/", "file:///proj//", "file:///proj/site.yml"],
+    ["file:///proj", "file:///proj/", "file:///proj/site.yml"],
+    ["file:///c:/", "file:///c://", "file:///c:/site.yml"],
+    ["file:///c://", "file:///c:/", "file:///c:/site.yml"],
+  ])(
+    "removes a folder added as %s when it is removed as %s",
+    (addedUri, removedUri, documentUri) => {
+      const manager = managerWith();
+      manager.handleWorkspaceChanged({
+        added: [{ uri: addedUri, name: "added" }],
+        removed: [],
+      });
+      expect(manager.getWorkspaceFolder(documentUri)?.name).toBe("added");
+
+      manager.handleWorkspaceChanged({
+        added: [],
+        removed: [{ uri: removedUri, name: "added" }],
+      });
+
+      expect(manager.getWorkspaceFolder(documentUri)?.name).not.toBe("added");
+    },
+  );
 });
