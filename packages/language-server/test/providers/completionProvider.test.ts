@@ -406,6 +406,38 @@ describe('doCompletion', () => {
         expect(labels).toContain('0755');
     });
 
+    it('provides value completions for module options with dict choices', async () => {
+        const content = [
+            '- hosts: all',
+            '  tasks:',
+            '    - my.collection.module:',
+            '        level: ',
+        ].join('\n');
+        const d = doc(content);
+        const pluginData = {
+            doc: {
+                module: 'module',
+                options: {
+                    level: {
+                        type: 'int',
+                        choices: { '1': 'Low.', '2': 'High.' },
+                        default: 2,
+                        description: ['Level'],
+                    },
+                },
+            },
+        };
+        const svc = mockCollectionsService({ 'my.collection.module': pluginData });
+        CollectionsServiceMock._setMockInstance(svc);
+        const ctx = mockContext();
+
+        const items = await doCompletion(d, { line: 3, character: 15 }, ctx as never);
+        expect(items.map((i) => [i.label, i.detail])).toEqual([
+            ['1', undefined],
+            ['2', 'default'],
+        ]);
+    });
+
     it('provides bool value completions when option type is bool', async () => {
         const content = [
             '- hosts: all',

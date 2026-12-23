@@ -17,7 +17,7 @@ import {
     roleKeywords,
     taskKeywords,
 } from '../utils/ansible';
-import { formatModule, formatOption, getDetails } from '../utils/docsFormatter';
+import { formatModule, formatOption, getChoices, getDetails } from '../utils/docsFormatter';
 import { insert, toLspRange } from '../utils/misc';
 import {
     AncestryBuilder,
@@ -235,13 +235,16 @@ export async function doCompletion(
             const nodeRange = getNodeRange(node, document);
             const option = keyOptions[keyNode.value as string];
 
-            const choices: unknown[] = [];
+            const choices = [...getChoices(option.choices)];
             let defaultChoice = option.default;
             if (option.type === 'bool' && typeof option.default === 'string') {
                 defaultChoice = option.default.toLowerCase() === 'yes' ? true : false;
             }
-            if (option.choices) {
-                choices.push(...option.choices);
+            if (choices.length > 0) {
+                if (!Array.isArray(option.choices)) {
+                    // Dict keys are always strings, unlike e.g. an int default.
+                    defaultChoice = String(defaultChoice);
+                }
             } else if (option.type === 'bool') {
                 choices.push(true, false);
             } else if (defaultChoice !== undefined) {
