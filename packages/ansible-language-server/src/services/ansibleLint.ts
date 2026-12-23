@@ -279,8 +279,11 @@ export class AnsibleLint {
             severity = DiagnosticSeverity.Warning;
           }
 
-          const path = `${workingDirectory}/${item.location.path}`;
-          const locationUri = URI.file(path).toString();
+          // posix.join avoids a double slash when the folder is a root
+          // such as `/` or `/c:/`.
+          const locationUri = URI.file(
+            path.posix.join(workingDirectory, item.location.path),
+          ).toString();
 
           const helpUri = typeof item.url === "string" ? item.url : undefined;
           const helpUrlName = helpUri ? item.check_name : undefined;

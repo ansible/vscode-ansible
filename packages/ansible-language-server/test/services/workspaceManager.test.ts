@@ -5,6 +5,7 @@ import {
   FileChangeType,
 } from "vscode-languageserver";
 import { URI } from "vscode-uri";
+import { AnsibleLint } from "@src/services/ansibleLint.js";
 import { WorkspaceManager } from "@src/services/workspaceManager.js";
 
 const logged: string[] = [];
@@ -97,19 +98,38 @@ describe("WorkspaceManager.getWorkspaceFolder", () => {
   });
 });
 
-describe("WorkspaceManager.getContext", () => {
-  it("builds lint diagnostic URIs that match the open document", () => {
-    const manager = managerWith("file:///proj/");
-    const documentUri = "file:///proj/site.yml";
+describe("AnsibleLint diagnostics for normalized workspace folders", () => {
+  const lintReport = JSON.stringify([
+    {
+      check_name: "yaml[truthy]",
+      location: { path: "site.yml", lines: { begin: 1 } },
+    },
+  ]);
 
-    const folderUri = manager.getContext(documentUri)?.workspaceFolder.uri;
-    expect(folderUri).toBe("file:///proj");
-    // Same construction as AnsibleLint.doValidate and processReport.
-    const workingDirectory = URI.parse(String(folderUri)).path;
-    const diagnosticUri = URI.file(`${workingDirectory}/site.yml`).toString();
+  it.each([
+    ["file:///proj/", "file:///proj/site.yml"],
+    ["file:///", "file:///site.yml"],
+    ["file:///c:/", "file:///c%3A/site.yml"],
+    ["file:///c://", "file:///c%3A/site.yml"],
+  ])(
+    "publishes diagnostics for the open document in folder %s",
+    (folderUri, documentUri) => {
+      const context = managerWith(folderUri).getContext(documentUri);
+      expect(context).toBeDefined();
+      if (!context) return;
+      const lint = new AnsibleLint(mockConnection, context);
+      // Same working directory that AnsibleLint.doValidate passes in.
+      const workingDirectory = URI.parse(context.workspaceFolder.uri).path;
 
-    expect(diagnosticUri).toBe(documentUri);
-  });
+      const diagnostics = (
+        lint as unknown as {
+          processReport(report: string, cwd: string): Map<string, unknown[]>;
+        }
+      ).processReport(lintReport, workingDirectory);
+
+      expect([...diagnostics.keys()]).toEqual([documentUri]);
+    },
+  );
 });
 
 describe("WorkspaceFolderContext.handleWatchedDocumentChange", () => {
