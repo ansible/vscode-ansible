@@ -28,7 +28,11 @@ import { AnsibleInventory } from "@src/services/ansibleInventory.js";
  */
 function normalizeWorkspaceFolder(folder: WorkspaceFolder): WorkspaceFolder {
   const parsed = URI.parse(folder.uri);
-  let folderPath = parsed.path.replace(/\/+$/, "");
+  let end = parsed.path.length;
+  while (end > 0 && parsed.path[end - 1] === "/") {
+    end--;
+  }
+  let folderPath = parsed.path.slice(0, end);
   if (folderPath === "" || /^\/[a-zA-Z]:$/.test(folderPath)) {
     folderPath += "/";
   }
