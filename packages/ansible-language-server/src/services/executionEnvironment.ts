@@ -23,6 +23,23 @@ import type {
   IVolumeMounts,
 } from "@src/interfaces/extensionSettings.js";
 
+function containerPath(hostPath: string): string {
+  if (!/^[a-z]:[\\/]/i.test(hostPath)) {
+    return hostPath;
+  }
+  const drive = hostPath[0].toLowerCase();
+  const suffix = hostPath.slice(2).replaceAll("\\", "/");
+  return `/mnt/${drive}${suffix}`;
+}
+
+// Services supply Windows paths in URI form (e.g. /C:/my project).
+function hostPath(mountPath: string): string {
+  if (!/^\/[a-z]:\//i.test(mountPath)) {
+    return mountPath;
+  }
+  return path.win32.normalize(mountPath[1].toLowerCase() + mountPath.slice(2));
+}
+
 /* We are forced to ignore coverage because we can only measure it if we do
 it on all 3 platforms: linux, macos, wsl. Currently macos runners do not
 have podman/docker available. Once this is addressed please remove this coverage
@@ -263,16 +280,16 @@ export class ExecutionEnvironment {
       return undefined;
     }
     /* v8 ignore next 92 */
-    const workspaceFolderPath = URI.parse(
-      this.context.workspaceFolder.uri,
-    ).path;
+    const workspace = URI.parse(this.context.workspaceFolder.uri);
+    const workspaceFolderPath = /^\/[a-z]:\//i.test(workspace.path)
+      ? path.win32.normalize(workspace.fsPath)
+      : workspace.path;
+    const workdir = containerPath(workspaceFolderPath);
     const containerCommand: Array<string> = [this._container_engine];
     containerCommand.push(...["run", "--rm"]);
-    containerCommand.push(...["--workdir", workspaceFolderPath]);
+    containerCommand.push(...["--workdir", workdir]);
 
-    containerCommand.push(
-      ...["-v", `${workspaceFolderPath}:${workspaceFolderPath}`],
-    );
+    containerCommand.push(...["-v", `${workspaceFolderPath}:${workdir}`]);
 
     for (const mountPath of mountPaths || []) {
       // push to array only if mount path isn't an empty string, then let podman produce errors as needed
@@ -280,7 +297,8 @@ export class ExecutionEnvironment {
         continue;
       }
 
-      const volumeMountPath = `${mountPath}:${mountPath}`;
+      const nativeMountPath = hostPath(mountPath);
+      const volumeMountPath = `${nativeMountPath}:${containerPath(nativeMountPath)}`;
       if (containerCommand.includes(volumeMountPath)) {
         continue;
       }
@@ -300,7 +318,9 @@ export class ExecutionEnvironment {
     // handle Ansible environment variables
     for (const [envVarKey, envVarValue] of Object.entries({
       ...process.env,
-      ...envOverrides,
+      ...(envOverrides.ANSIBLE_CONFIG
+        ? { ANSIBLE_CONFIG: containerPath(envOverrides.ANSIBLE_CONFIG) }
+        : envOverrides),
     })) {
       if (envVarKey.startsWith("ANSIBLE_") && typeof envVarValue === "string") {
         containerCommand.push("-e", `${envVarKey}=${envVarValue}`);
@@ -335,7 +355,10 @@ export class ExecutionEnvironment {
     }
     containerCommand.push("--name", `als_${uuidv4()}`);
     containerCommand.push(this._container_image);
-    containerCommand.push(...splitCommandString(command));
+    // Document and -c arguments use the same host paths as the mounts above.
+    containerCommand.push(
+      ...splitCommandString(command).map((arg) => containerPath(hostPath(arg))),
+    );
     this.connection.console.log(
       `container engine invocation: ${containerCommand.join(" ")}`,
     );

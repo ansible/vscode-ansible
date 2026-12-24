@@ -202,33 +202,39 @@ describe("commandRunner", function () {
     },
   );
 
-  it("returns an empty result when the execution environment is unavailable", async () => {
-    const wrapContainerArgs = vi.fn().mockReturnValue(undefined);
-    const workspaceFolder = process.cwd();
-    const context = {
-      workspaceFolder: { uri: URI.file(workspaceFolder).toString() },
-      executionEnvironment: Promise.resolve({ wrapContainerArgs }),
-    } as unknown as WorkspaceFolderContext;
-    const settings = {
-      config: { path: "/tmp/ansible.cfg" },
-      executionEnvironment: { enabled: true },
-      python: { interpreterPath: "", activationScript: "" },
-    } as ExtensionSettings;
-    const commandRunner = new CommandRunner(undefined, context, settings);
-    const mountPaths = new Set(["/tmp/custom-mount"]);
+  it.each([
+    "/tmp/ansible.cfg",
+    path.resolve("..", "shared settings", "ansible.cfg"),
+  ])(
+    "mounts only the config file %s and returns an empty result when the execution environment is unavailable",
+    async (configPath) => {
+      const wrapContainerArgs = vi.fn().mockReturnValue(undefined);
+      const workspaceFolder = process.cwd();
+      const context = {
+        workspaceFolder: { uri: URI.file(workspaceFolder).toString() },
+        executionEnvironment: Promise.resolve({ wrapContainerArgs }),
+      } as unknown as WorkspaceFolderContext;
+      const settings = {
+        config: { path: configPath },
+        executionEnvironment: { enabled: true },
+        python: { interpreterPath: "", activationScript: "" },
+      } as ExtensionSettings;
+      const commandRunner = new CommandRunner(undefined, context, settings);
+      const mountPaths = new Set(["/tmp/custom-mount"]);
 
-    const result = await commandRunner.runCommand(
-      "ansible",
-      "--version",
-      workspaceFolder,
-      mountPaths,
-    );
+      const result = await commandRunner.runCommand(
+        "ansible",
+        "--version",
+        workspaceFolder,
+        mountPaths,
+      );
 
-    expect(result).toEqual({ stdout: "", stderr: "" });
-    expect(wrapContainerArgs).toHaveBeenCalledWith(
-      "ansible --version",
-      new Set(["/tmp/custom-mount", "/tmp/ansible.cfg"]),
-      { ANSIBLE_CONFIG: "/tmp/ansible.cfg" },
-    );
-  });
+      expect(result).toEqual({ stdout: "", stderr: "" });
+      expect(wrapContainerArgs).toHaveBeenCalledWith(
+        "ansible --version",
+        new Set(["/tmp/custom-mount", configPath]),
+        { ANSIBLE_CONFIG: configPath },
+      );
+    },
+  );
 });
