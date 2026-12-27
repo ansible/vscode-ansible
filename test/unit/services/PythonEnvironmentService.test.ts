@@ -184,8 +184,14 @@ describe("PythonEnvironmentService", function () {
       });
       // The binary is absent from the Environments extension and present in
       // ms-python.python, which is the layout that extension ships.
+      const pythonExtPetPath = path.join(
+        "/python/ext/path",
+        "python-env-tools",
+        "bin",
+        process.platform === "win32" ? "pet.exe" : "pet",
+      );
       mockExistsSync.mockImplementation(
-        (filePath: fs.PathLike) => !String(filePath).startsWith("/ext/path"),
+        (filePath: fs.PathLike) => String(filePath) === pythonExtPetPath,
       );
       mockPythonExtApi.mockResolvedValue(fallbackApi);
 
@@ -399,11 +405,12 @@ describe("PythonEnvironmentService", function () {
 
       await service.initialize();
 
+      const petBinary = process.platform === "win32" ? "pet.exe" : "pet";
       expect(mockExistsSync).toHaveBeenCalledWith(
-        path.join("/ext/path", "python-env-tools", "bin", "pet"),
+        path.join("/ext/path", "python-env-tools", "bin", petBinary),
       );
       expect(mockExistsSync).toHaveBeenCalledWith(
-        path.join("/python/ext/path", "python-env-tools", "bin", "pet"),
+        path.join("/python/ext/path", "python-env-tools", "bin", petBinary),
       );
       expect(mockShowWarningMessage).toHaveBeenCalledWith(
         expect.stringContaining("PET binary missing"),
