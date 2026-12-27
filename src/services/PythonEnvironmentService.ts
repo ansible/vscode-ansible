@@ -74,7 +74,14 @@ export class PythonEnvironmentService implements vscode.Disposable {
     );
 
     if (envsExt) {
-      const petAvailable = this._isPetAvailable(envsExt.extensionPath);
+      const petSearchPaths = [envsExt.extensionPath];
+      const pythonExtForPet = vscode.extensions.getExtension(PYTHON_EXT_ID);
+
+      if (pythonExtForPet?.extensionPath) {
+        petSearchPaths.push(pythonExtForPet.extensionPath);
+      }
+
+      const petAvailable = this._isPetAvailable(petSearchPaths);
 
       if (petAvailable) {
         await this._initFromEnvsExtension(envsExt);
@@ -106,18 +113,35 @@ export class PythonEnvironmentService implements vscode.Disposable {
   // ---------------------------------------------------------------------------
 
   /**
-   * Check whether the PET binary exists in the Environments extension's
-   * install directory. Returns false when the python-env-tools directory
-   * is missing entirely (OpenVSX universal build issue).
+   * Check whether the PET binary exists in any of the given extension
+   * install directories. The binary is normally bundled with the Python
+   * Environments extension, but it is also shipped with ms-python.python,
+   * and the Environments extension accepts either copy. Returns false when
+   * the python-env-tools directory is missing from all of them (OpenVSX
+   * universal build issue).
    */
-  private _isPetAvailable(extensionPath: string): boolean {
+  private _isPetAvailable(extensionPaths: string[]): boolean {
     const binary = process.platform === "win32" ? "pet.exe" : "pet";
-    const petPath = path.join(extensionPath, "python-env-tools", "bin", binary);
-    const exists = fs.existsSync(petPath);
-    console.log(
-      `[Ansible] PET binary check: ${petPath} — ${exists ? "found" : "missing"}`,
-    );
-    return exists;
+
+    for (const extensionPath of extensionPaths) {
+      const petPath = path.join(
+        extensionPath,
+        "python-env-tools",
+        "bin",
+        binary,
+      );
+      const exists = fs.existsSync(petPath);
+
+      console.log(
+        `[Ansible] PET binary check: ${petPath} — ${exists ? "found" : "missing"}`,
+      );
+
+      if (exists) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   // ---------------------------------------------------------------------------
