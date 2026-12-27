@@ -59,9 +59,7 @@
                             </dict>
                         </dict>
                         <key>end</key>
-                        <string>(?x)
-                            ^(?!\1\3\3\s+) # if the indentation is too small; HACK: \3 is used twice to match at least 2 spaces if group 2 matches
-                        </string>
+                        <string>^(?!\1\3\3[ \t]+)</string>
                         <key>patterns</key>
                         <array>
                             <dict>
@@ -110,9 +108,7 @@
                             </dict>
                         </dict>
                         <key>end</key>
-                        <string>(?x)
-                            ^(?!\1\3\3\s+) # if the indentation is too small; HACK: \3 is used twice to match at least 2 spaces if group 2 matches
-                        </string>
+                        <string>^(?!\1\3\3[ \t]+)</string>
                         <key>patterns</key>
                         <array>
                             <dict>
@@ -206,9 +202,7 @@
                             </dict>
                         </dict>
                         <key>end</key>
-                        <string>(?x)
-                            ^(?!\1\3\3\s+) # if the indentation is too small; HACK: \3 is used twice to match at least 2 spaces if group 2 matches
-                        </string>
+                        <string>^(?!\1\3\3[ \t]+)</string>
                         <key>patterns</key>
                         <array>
                             <dict>
@@ -269,9 +263,7 @@
                             </dict>
                         </dict>
                         <key>end</key>
-                        <string>(?x)
-                            ^(?!\1\3\3\s+) # if the indentation is too small; HACK: \3 is used twice to match at least 2 spaces if group 2 matches
-                        </string>
+                        <string>^(?!\1\3\3[ \t]+)</string>
                         <key>patterns</key>
                         <array>
                             <dict>
@@ -298,10 +290,7 @@
                             ^(?=(\s+)) # 1
                         </string>
                         <key>end</key>
-                        <string>(?x)
-                            (?!\G) # otherwise match is found immediately
-                            ^(?!\1\s+) # if the indentation is too small
-                        </string>
+                        <string>(?!\G)^(?!\1[ \t]+)</string>
                         <key>patterns</key>
                         <array>
                             <dict>
@@ -357,9 +346,7 @@
                             </dict>
                         </dict>
                         <key>end</key>
-                        <string>(?x)
-                            ^(?!\1\3\s+) # if the indentation is too small
-                        </string>
+                        <string>^(?!\1\3[ \t]+)</string>
                         <key>patterns</key>
                         <array>
                             <dict>
@@ -398,9 +385,7 @@
                             ^(\s*) # 1
                         </string>
                         <key>end</key>
-                        <string>(?x)
-                            ^(?!\1\s+) # if the indentation is too small
-                        </string>
+                        <string>^(?!\1[ \t]+)</string>
                         <key>contentName</key>
                         <string>meta.embedded.inline.jinja</string>
                         <key>patterns</key>
@@ -608,8 +593,7 @@
                             ^(\s*) # 1
                             (?=\S)</string>
                         <key>end</key>
-                        <string>(?x)
-                            ^(?!\1\s*) # if the indentation is too small</string>
+                        <string>^(?!\1[ \t]*)</string>
                         <key>contentName</key>
                         <string>meta.embedded.inline.jinja</string>
                         <key>patterns</key>
