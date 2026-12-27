@@ -186,4 +186,64 @@ describe("jinja-conditionals TextMate grammar", () => {
       expect(endRe.test("        local_test\n")).toBe(false);
     }
   });
+
+  it("keeps blank lines inside block-scalar conditions (> and |)", () => {
+    const outerRule = rules.get("meta.block-scalar.ansible.condition");
+    const innerRule = rules.get("meta.yaml-scalar-block.ansible.condition");
+    expect(outerRule).toBeDefined();
+    expect(innerRule).toBeDefined();
+
+    const outerBeginRe = compileOniguruma(outerRule!.begin);
+    const innerBeginRe = compileOniguruma(innerRule!.begin);
+
+    for (const startLine of ["  when: >\n", "  when: |\n"]) {
+      const outerMatch = outerBeginRe.exec(startLine);
+      expect(outerMatch).not.toBeNull();
+      const outerEndRe = expandEndPattern(outerRule!.end, outerMatch!);
+
+      // Blank and whitespace-only lines must not close the block scalar
+      expect(outerEndRe.test("\n")).toBe(false);
+      expect(outerEndRe.test("  \n")).toBe(false);
+      expect(outerEndRe.test("    bar is defined\n")).toBe(false);
+      // Substantive dedented lines must close the block scalar
+      expect(outerEndRe.test("  register: result\n")).toBe(true);
+      expect(outerEndRe.test("- debug: {}\n")).toBe(true);
+
+      const innerMatch = innerBeginRe.exec("  foo is defined and\n");
+      expect(innerMatch).not.toBeNull();
+      const innerEndRe = expandEndPattern(innerRule!.end, innerMatch!);
+
+      expect(innerEndRe.test("\n")).toBe(false);
+      expect(innerEndRe.test("  \n")).toBe(false);
+      expect(innerEndRe.test("    bar is defined\n")).toBe(false);
+      expect(innerEndRe.test("  register: result\n")).toBe(true);
+      expect(innerEndRe.test("- debug: {}\n")).toBe(true);
+    }
+  });
+
+  it("preserves indentless condition lists for plain when: without leaking on - when:", () => {
+    const rule = rules.get("meta.block.ansible.condition");
+    expect(rule).toBeDefined();
+    const beginRe = compileOniguruma(rule!.begin);
+
+    // Plain key: allows same-indent sequence entries, closes on sibling key or dedent
+    const plainMatch = beginRe.exec("  when:\n");
+    expect(plainMatch).not.toBeNull();
+    const plainEndRe = expandEndPattern(rule!.end, plainMatch!);
+
+    expect(plainEndRe.test("  - foo is defined\n")).toBe(false);
+    expect(plainEndRe.test("  - bar is defined\n")).toBe(false);
+    expect(plainEndRe.test("    - indented_item\n")).toBe(false);
+    expect(plainEndRe.test("  register: result\n")).toBe(true);
+    expect(plainEndRe.test("- debug: {}\n")).toBe(true);
+
+    // List-item key: must still close on the next task at the same indent
+    const listItemMatch = beginRe.exec("  - when:\n");
+    expect(listItemMatch).not.toBeNull();
+    const listItemEndRe = expandEndPattern(rule!.end, listItemMatch!);
+
+    expect(listItemEndRe.test("  - debug: {}\n")).toBe(true);
+    expect(listItemEndRe.test("    register: result\n")).toBe(true);
+    expect(listItemEndRe.test("      - foo is defined\n")).toBe(false);
+  });
 });

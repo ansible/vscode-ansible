@@ -126,7 +126,7 @@
                             );
                         };
                     };
-                    end = '^(?!\1\3\3[ \t]+)';
+                    end = '^(?![ \t]*$)(?!\1\3\3[ \t]+)';
                     patterns = (
                         { include = '#yaml-scalar-block'; },
                     );
@@ -168,7 +168,7 @@
                             );
                         };
                     };
-                    end = '^(?!\1\3\3[ \t]+)';
+                    end = '^(?!\1\3\3[ \t]+)(?!\1\2-[ \t])';
                     patterns = (
                         { include = '#yaml-block'; },
                     );
@@ -233,7 +233,7 @@
                     begin = '(?x)
                         ^(\s*) # 1
                     ';
-                    end = '^(?!\1[ \t]+)';
+                    end = '^(?![ \t]*$)(?!\1[ \t]+)';
                     contentName = 'meta.embedded.inline.jinja';
                     patterns = (
                         { include = '#yaml-unquoted-string'; },
