@@ -161,6 +161,48 @@ describe("PythonEnvironmentService", function () {
       expect(mockPythonExtApi).toHaveBeenCalledTimes(1);
     });
 
+    it("should use the Environments API when PET ships with the Python extension", async function () {
+      const mockApi = makeMockEnvsApi();
+      const fallbackApi = makeMockPythonExtApi();
+      mockGetExtension.mockImplementation((id: string) => {
+        if (id === PYTHON_ENVS_EXTENSION_ID) {
+          return {
+            isActive: true,
+            extensionPath: "/ext/path",
+            exports: mockApi,
+            activate: vi.fn(),
+          };
+        }
+        if (id === "ms-python.python") {
+          return {
+            isActive: true,
+            extensionPath: "/python/ext/path",
+            activate: vi.fn(),
+          };
+        }
+        return undefined;
+      });
+      // The binary is absent from the Environments extension and present in
+      // ms-python.python, which is the layout that extension ships.
+      const pythonExtPetPath = path.join(
+        "/python/ext/path",
+        "python-env-tools",
+        "bin",
+        process.platform === "win32" ? "pet.exe" : "pet",
+      );
+      mockExistsSync.mockImplementation(
+        (filePath: fs.PathLike) => String(filePath) === pythonExtPetPath,
+      );
+      mockPythonExtApi.mockResolvedValue(fallbackApi);
+
+      const result = await service.initialize();
+
+      expect(result).toBe(true);
+      expect(service.hasFullApi()).toBe(true);
+      expect(service.getApi()).toBe(mockApi);
+      expect(mockShowWarningMessage).not.toHaveBeenCalled();
+    });
+
     it("should warn and skip the secondary reader when ms-python.python is not installed", async function () {
       const mockApi = makeMockEnvsApi();
       const consoleWarnSpy = vi
@@ -336,6 +378,45 @@ describe("PythonEnvironmentService", function () {
         dismissWarning();
         await initializing;
       }
+    });
+
+    it("should warn when PET is missing from both extensions", async function () {
+      mockGetExtension.mockImplementation((id: string) => {
+        if (id === PYTHON_ENVS_EXTENSION_ID) {
+          return {
+            isActive: true,
+            extensionPath: "/ext/path",
+            exports: makeMockEnvsApi(),
+            activate: vi.fn(),
+          };
+        }
+        if (id === "ms-python.python") {
+          return {
+            isActive: true,
+            extensionPath: "/python/ext/path",
+            activate: vi.fn(),
+          };
+        }
+        return undefined;
+      });
+      mockExistsSync.mockReturnValue(false);
+      mockShowWarningMessage.mockResolvedValue(undefined);
+      mockPythonExtApi.mockResolvedValue(makeMockPythonExtApi());
+
+      await service.initialize();
+
+      const petBinary = process.platform === "win32" ? "pet.exe" : "pet";
+      expect(mockExistsSync).toHaveBeenCalledWith(
+        path.join("/ext/path", "python-env-tools", "bin", petBinary),
+      );
+      expect(mockExistsSync).toHaveBeenCalledWith(
+        path.join("/python/ext/path", "python-env-tools", "bin", petBinary),
+      );
+      expect(mockShowWarningMessage).toHaveBeenCalledWith(
+        expect.stringContaining("PET binary missing"),
+        "Don't show again",
+        "Learn More",
+      );
     });
 
     it("should fall back to Python extension when PET is missing", async function () {
