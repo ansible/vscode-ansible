@@ -353,6 +353,28 @@ describe('CollectionsService', () => {
             expect(fs.readFileSync(cacheFile(), 'utf8')).toBe(cached);
         });
 
+        it('same-count background refresh replaces the map and clears the error without a change event', async () => {
+            const svc = CollectionsService.getInstance();
+            await svc.forceRefresh();
+            mockAnsibleDoc({ stdout: '{ not valid json' });
+            await svc.forceRefresh();
+            expect(svc.getLoadError()).not.toBeNull();
+
+            mockAnsibleDoc({
+                stdout: ansibleDocMetadata.replaceAll('builtin.copy', 'builtin.stat'),
+            });
+            await svc.refresh();
+            const fromCache = svc.getCollections();
+            const listener = vi.fn();
+            (svc.onDidChange as (listener: () => void) => unknown)(listener);
+            await vi.waitUntil(() => svc.getLoadError() === null, { timeout: 3000 });
+
+            // PluginSearchIndex relies on the new map to notice the replaced data
+            expect(svc.getCollections()).not.toBe(fromCache);
+            expect(svc.getPlugins('ansible.builtin', 'module')[0].name).toBe('stat');
+            expect(listener).not.toHaveBeenCalled();
+        });
+
         it('refresh ignores an empty cache written by an earlier failed load', async () => {
             fs.mkdirSync(path.dirname(cacheFile()), { recursive: true });
             fs.writeFileSync(

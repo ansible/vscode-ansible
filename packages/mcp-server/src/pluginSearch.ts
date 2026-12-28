@@ -20,6 +20,8 @@ export class PluginSearchIndex {
     private static _instance: PluginSearchIndex | undefined;
     private _entries: PluginSearchResult[] = [];
     private _built = false;
+    /** Collections map the entries came from; each successful load installs a new map. */
+    private _source: unknown;
     private _subscribed = false;
 
     /** Creates the singleton index and subscribes to collection change events. */
@@ -84,15 +86,18 @@ export class PluginSearchIndex {
     /**
      * Whether the index has been populated from the current collection cache.
      *
-     * @returns True when `rebuild()` has completed without a subsequent invalidation
+     * Compares the map as well, because a background refresh that finds the same
+     * number of collections replaces the data without a change event.
+     *
+     * @returns True when `rebuild()` has completed and the collections are still the same
      */
     public isBuilt(): boolean {
-        return this._built;
+        return this._built && this._source === CollectionsService.getInstance().getCollections();
     }
 
     /** Builds the index on first use without rebuilding when already current. */
     public async ensureBuilt(): Promise<void> {
-        if (this._built) {
+        if (this.isBuilt()) {
             return;
         }
         await this.rebuild();
@@ -114,7 +119,8 @@ export class PluginSearchIndex {
 
         this._entries = [];
 
-        for (const [collName, collection] of service.getCollections()) {
+        const collections = service.getCollections();
+        for (const [collName, collection] of collections) {
             for (const [pluginType, plugins] of collection.pluginTypes) {
                 for (const plugin of plugins) {
                     this._entries.push({
@@ -129,8 +135,9 @@ export class PluginSearchIndex {
         }
 
         console.error(
-            `PluginSearchIndex: Loaded ${String(this._entries.length)} plugins from ${String(service.getCollections().size)} collections`,
+            `PluginSearchIndex: Loaded ${String(this._entries.length)} plugins from ${String(collections.size)} collections`,
         );
+        this._source = collections;
         this._built = true;
     }
 

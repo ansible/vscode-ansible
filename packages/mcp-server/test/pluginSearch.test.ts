@@ -212,11 +212,34 @@ describe('PluginSearchIndex', () => {
         const { PluginSearchIndex } = await import('../src/pluginSearch');
         const index = PluginSearchIndex.getInstance();
         await index.rebuild();
-        hoisted.getCollections.mockClear();
+        const rebuild = vi.spyOn(index, 'rebuild');
 
         await index.ensureBuilt();
 
-        expect(hoisted.getCollections).not.toHaveBeenCalled();
+        expect(rebuild).not.toHaveBeenCalled();
+    });
+
+    it('ensureBuilt rebuilds when the collections were replaced without a change event', async () => {
+        const { PluginSearchIndex } = await import('../src/pluginSearch');
+        const index = PluginSearchIndex.getInstance();
+        await index.rebuild();
+        expect(index.search('copy')).not.toEqual([]);
+
+        const replaced = makeCollectionMap();
+        replaced.get('ansible.builtin')?.pluginTypes.set('module', [
+            {
+                name: 'stat',
+                fullName: 'ansible.builtin.stat',
+                shortDescription: 'Retrieve file stat',
+            },
+        ]);
+        hoisted.getCollections.mockReturnValue(replaced);
+        expect(index.isBuilt()).toBe(false);
+
+        await index.ensureBuilt();
+
+        expect(index.search('stat')).toHaveLength(1);
+        expect(index.search('copy')).toEqual([]);
     });
 
     it('marks index dirty when CollectionsService signals change', async () => {
