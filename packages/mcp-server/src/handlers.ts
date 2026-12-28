@@ -215,6 +215,38 @@ export class McpToolHandler {
     // === Discovery Handlers ===
 
     /**
+     * Reports a failed collection index load when there is no earlier data to serve.
+     *
+     * @returns Structured error, or null when the index is usable
+     */
+    private _collectionIndexError(): McpToolResult | null {
+        const service = CollectionsService.getInstance();
+        const loadError = service.getLoadError();
+        if (!loadError || service.getCollections().size > 0) {
+            return null;
+        }
+        return mcpError({
+            code: 'OPERATION_FAILED',
+            recoverability: 'escalate',
+            message: `Could not index installed collections: ${loadError}`,
+            suggestion:
+                'Fix the reported problem, then call list_ansible_collections to rebuild the index.',
+        });
+    }
+
+    /**
+     * Builds the warning for responses that use data kept from before a failed refresh.
+     *
+     * @returns Text to append to the response, empty when the last load succeeded
+     */
+    private _staleDataNote(): string {
+        const loadError = CollectionsService.getInstance().getLoadError();
+        return loadError
+            ? `\n\n⚠ Refresh failed, so this data may be out of date: ${loadError}`
+            : '';
+    }
+
+    /**
      * Handles `search_ansible_plugins` by querying the plugin search index.
      *
      * @param args - Tool args: `query` (required), optional `plugin_type`, `collection`, `limit`
@@ -243,11 +275,15 @@ export class McpToolHandler {
         });
 
         if (results.length === 0) {
+            const indexError = this._collectionIndexError();
+            if (indexError) {
+                return indexError;
+            }
             return {
                 content: [
                     {
                         type: 'text',
-                        text: `No plugins found matching "${query}".\n\nTry different search terms or check if the collection is installed using list_ansible_collections.`,
+                        text: `No plugins found matching "${query}".\n\nTry different search terms or check if the collection is installed using list_ansible_collections.${this._staleDataNote()}`,
                     },
                 ],
             };
@@ -261,7 +297,7 @@ export class McpToolHandler {
             content: [
                 {
                     type: 'text',
-                    text: `Found ${String(results.length)} plugins:\n\n${formatted}\n\n---\nUse \`get_plugin_documentation\` for full details or \`generate_ansible_task\` to create a task.`,
+                    text: `Found ${String(results.length)} plugins:\n\n${formatted}\n\n---\nUse \`get_plugin_documentation\` for full details or \`generate_ansible_task\` to create a task.${this._staleDataNote()}`,
                 },
             ],
         };
@@ -398,6 +434,11 @@ export class McpToolHandler {
         // This is the primary discovery tool, so freshness is important
         await service.forceRefresh();
 
+        const indexError = this._collectionIndexError();
+        if (indexError) {
+            return indexError;
+        }
+
         const collections = service.listCollectionNames();
         const filter = args.filter as string;
 
@@ -413,7 +454,7 @@ export class McpToolHandler {
                     {
                         type: 'text',
                         text: filter
-                            ? `No collections found matching "${filter}".`
+                            ? `No collections found matching "${filter}".${this._staleDataNote()}`
                             : 'No Ansible collections installed.',
                     },
                 ],
@@ -432,7 +473,7 @@ export class McpToolHandler {
             content: [
                 {
                     type: 'text',
-                    text: `Installed collections (${String(filtered.length)}):\n\n${formatted}`,
+                    text: `Installed collections (${String(filtered.length)}):\n\n${formatted}${this._staleDataNote()}`,
                 },
             ],
         };
@@ -750,6 +791,11 @@ export class McpToolHandler {
             await service.refresh();
         }
 
+        const indexError = this._collectionIndexError();
+        if (indexError) {
+            return indexError;
+        }
+
         let collectionData = service.getCollection(collection);
 
         if (!collectionData) {
@@ -761,6 +807,17 @@ export class McpToolHandler {
         }
 
         if (!collectionData) {
+            // A failed refresh keeps earlier data, so absence is not confirmed
+            const loadError = service.getLoadError();
+            if (loadError) {
+                return mcpError({
+                    code: 'OPERATION_FAILED',
+                    recoverability: 'escalate',
+                    message: `Could not check whether collection "${collection}" is installed: ${loadError}`,
+                    suggestion: 'Fix the reported problem, then try again.',
+                });
+            }
+
             return mcpError({
                 code: 'NOT_FOUND',
                 recoverability: 'fail',
@@ -809,9 +866,10 @@ export class McpToolHandler {
                 content: [
                     {
                         type: 'text',
-                        text: pluginTypeFilter
-                            ? `No ${pluginTypeFilter}s found in ${collection}.`
-                            : `No plugins found in ${collection}.`,
+                        text:
+                            (pluginTypeFilter
+                                ? `No ${pluginTypeFilter}s found in ${collection}.`
+                                : `No plugins found in ${collection}.`) + this._staleDataNote(),
                     },
                 ],
             };
@@ -820,7 +878,7 @@ export class McpToolHandler {
         sections.push(`---\nUse \`get_plugin_documentation\` for full details on any plugin.`);
 
         return {
-            content: [{ type: 'text', text: sections.join('\n') }],
+            content: [{ type: 'text', text: sections.join('\n') + this._staleDataNote() }],
         };
     }
 

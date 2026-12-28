@@ -497,6 +497,62 @@ describe('CommandService', () => {
         expect(result.stdout).toBe('');
     });
 
+    it('runCommandArgs reports a maxBuffer overflow ahead of process stderr', async () => {
+        execFileImpl.mockReset();
+        execFileImpl.mockImplementation(
+            (
+                _file: string,
+                _args: string[],
+                _opts: Record<string, unknown>,
+                cb: (err: Error | null, stdout?: string, stderr?: string) => void,
+            ) => {
+                cb(
+                    Object.assign(new Error('stdout maxBuffer length exceeded'), {
+                        code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+                        stdout: '{ "all": {',
+                        stderr: '[WARNING]: noise\n',
+                    }),
+                );
+            },
+        );
+        const { CommandService } = await import('../../src/CommandService');
+        const svc = CommandService.getInstance();
+        const result = await svc.runCommandArgs('ansible-doc', [], { cwd: tmpDir });
+        expect(result.exitCode).not.toBe(0);
+        expect(result.stderr).toBe('stdout maxBuffer length exceeded\n[WARNING]: noise');
+    });
+
+    it('runCommand reports a maxBuffer overflow when stderr is empty', async () => {
+        execImpl.mockImplementation((_cmd: string, arg2: unknown, arg3?: unknown) => {
+            const err = Object.assign(new Error('stdout maxBuffer length exceeded'), {
+                code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+                stdout: 'partial',
+                stderr: '',
+            });
+            asExecCallback(arg2, arg3)(err);
+        });
+        const { CommandService } = await import('../../src/CommandService');
+        const svc = CommandService.getInstance();
+        const result = await svc.runCommand('big', { cwd: tmpDir });
+        expect(result.stderr).toBe('stdout maxBuffer length exceeded');
+    });
+
+    it('runCommand keeps stderr empty for an ordinary silent failure', async () => {
+        execImpl.mockImplementation((_cmd: string, arg2: unknown, arg3?: unknown) => {
+            const err = Object.assign(new Error('Command failed: x'), {
+                code: 1,
+                stdout: 'details',
+                stderr: '',
+            });
+            asExecCallback(arg2, arg3)(err);
+        });
+        const { CommandService } = await import('../../src/CommandService');
+        const svc = CommandService.getInstance();
+        const result = await svc.runCommand('x', { cwd: tmpDir });
+        expect(result.stdout).toBe('details');
+        expect(result.stderr).toBe('');
+    });
+
     it('runCommand falls back to error message when stderr is undefined', async () => {
         execImpl.mockImplementation((_cmd: string, arg2: unknown, arg3?: unknown) => {
             const err = Object.assign(new Error('exec boom'), { code: 1 });

@@ -268,20 +268,124 @@ describe('CollectionsService', () => {
         expect(list.some((c) => c.name === 'community.docker' && c.version === '3.4.5')).toBe(true);
     });
 
-    it('forceRefresh handles invalid ansible-doc JSON gracefully', async () => {
-        runToolMock.mockImplementation((toolName: string) => {
-            if (toolName === 'ade') {
-                return { exitCode: 0, stdout: adeInspectStdout, stderr: '' };
-            }
-            if (toolName === 'ansible-doc') {
-                return { exitCode: 0, stdout: '{ not valid json', stderr: '' };
-            }
-            return { exitCode: 1, stdout: '', stderr: '' };
+    it('allows a metadata dump as large as the full ansible package produces', async () => {
+        await CollectionsService.getInstance().forceRefresh();
+
+        const call = runToolMock.mock.calls.find(([tool]) => tool === 'ansible-doc');
+        const options = call?.[2] as { maxBuffer: number };
+        expect(options.maxBuffer).toBeGreaterThan(160_000_000);
+    });
+
+    describe('failed loads', () => {
+        const cacheFile = () =>
+            path.join(tmpDir, '.cache', 'ansible-environments', 'collections-metadata.json');
+
+        /**
+         * Makes ansible-doc return the given result while ade keeps working.
+         * @param result - Fields overriding a successful, empty ansible-doc result.
+         */
+        function mockAnsibleDoc(result: Record<string, unknown>): void {
+            runToolMock.mockImplementation((toolName: string) =>
+                toolName === 'ade'
+                    ? { exitCode: 0, stdout: adeInspectStdout, stderr: '' }
+                    : { exitCode: 0, stdout: '', stderr: '', ...result },
+            );
+        }
+
+        it.each([
+            ['truncated JSON', { stdout: ansibleDocMetadata.slice(0, -10) }],
+            ['no JSON', { stdout: 'no json here' }],
+            ['JSON without plugin data', { stdout: '{}' }],
+            ['a non-zero exit code', { exitCode: 1, stderr: 'boom' }],
+        ])('refresh does not load or cache %s', async (_name, result) => {
+            mockAnsibleDoc(result);
+            const svc = CollectionsService.getInstance();
+            await svc.refresh();
+
+            expect(svc.isLoaded()).toBe(false);
+            expect(svc.isLoading()).toBe(false);
+            expect(svc.getLoadError()).toContain('ansible-doc');
+            expect(fs.existsSync(cacheFile())).toBe(false);
         });
-        const svc = CollectionsService.getInstance();
-        await svc.forceRefresh();
-        expect(svc.isLoaded()).toBe(true);
-        expect(svc.listCollectionNames()).toEqual([]);
+
+        it('reports the cause without the surrounding Ansible warnings', async () => {
+            mockAnsibleDoc({
+                exitCode: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+                stdout: '{ "all": {',
+                stderr: 'stdout maxBuffer length exceeded\n[WARNING]: a\n[DEPRECATION WARNING]: b',
+            });
+            const svc = CollectionsService.getInstance();
+            await svc.forceRefresh();
+
+            expect(svc.getLoadError()).toBe('ansible-doc failed: stdout maxBuffer length exceeded');
+        });
+
+        it('forceRefresh keeps loaded data and its cache, then clears the error', async () => {
+            const svc = CollectionsService.getInstance();
+            await svc.forceRefresh();
+            const cached = fs.readFileSync(cacheFile(), 'utf8');
+
+            const working = runToolMock.getMockImplementation();
+            mockAnsibleDoc({ stdout: '{ not valid json' });
+            await svc.forceRefresh();
+
+            expect(svc.getLoadError()).not.toBeNull();
+            expect(svc.isLoaded()).toBe(true);
+            expect(svc.listCollectionNames()).toEqual(['ansible.builtin']);
+            expect(fs.readFileSync(cacheFile(), 'utf8')).toBe(cached);
+
+            runToolMock.mockImplementation(working as () => unknown);
+            await svc.forceRefresh();
+            expect(svc.getLoadError()).toBeNull();
+        });
+
+        it('background refresh keeps cached data', async () => {
+            await CollectionsService.getInstance().forceRefresh();
+            const cached = fs.readFileSync(cacheFile(), 'utf8');
+            resetCollectionsSingleton();
+
+            mockAnsibleDoc({ stdout: '{ not valid json' });
+            const svc = CollectionsService.getInstance();
+            await svc.refresh();
+            await vi.waitUntil(() => svc.getLoadError() !== null, { timeout: 3000 });
+
+            expect(svc.listCollectionNames()).toEqual(['ansible.builtin']);
+            expect(fs.readFileSync(cacheFile(), 'utf8')).toBe(cached);
+        });
+
+        it('same-count background refresh replaces the map and clears the error without a change event', async () => {
+            const svc = CollectionsService.getInstance();
+            await svc.forceRefresh();
+            mockAnsibleDoc({ stdout: '{ not valid json' });
+            await svc.forceRefresh();
+            expect(svc.getLoadError()).not.toBeNull();
+
+            mockAnsibleDoc({
+                stdout: ansibleDocMetadata.replaceAll('builtin.copy', 'builtin.stat'),
+            });
+            await svc.refresh();
+            const fromCache = svc.getCollections();
+            const listener = vi.fn();
+            (svc.onDidChange as (listener: () => void) => unknown)(listener);
+            await vi.waitUntil(() => svc.getLoadError() === null, { timeout: 3000 });
+
+            // PluginSearchIndex relies on the new map to notice the replaced data
+            expect(svc.getCollections()).not.toBe(fromCache);
+            expect(svc.getPlugins('ansible.builtin', 'module')[0].name).toBe('stat');
+            expect(listener).not.toHaveBeenCalled();
+        });
+
+        it('refresh ignores an empty cache written by an earlier failed load', async () => {
+            fs.mkdirSync(path.dirname(cacheFile()), { recursive: true });
+            fs.writeFileSync(
+                cacheFile(),
+                JSON.stringify({ timestamp: new Date().toISOString(), collections: [] }),
+            );
+            const svc = CollectionsService.getInstance();
+            await svc.refresh();
+
+            expect(svc.listCollectionNames()).toEqual(['ansible.builtin']);
+        });
     });
 
     it('persists collections-metadata.json cache with plugin docs after forceRefresh', async () => {

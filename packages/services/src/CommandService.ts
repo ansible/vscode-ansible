@@ -203,7 +203,7 @@ export class CommandService {
             const execError = error as cp.ExecException & { stdout?: string; stderr?: string };
             return {
                 stdout: execError.stdout?.trim() ?? '',
-                stderr: execError.stderr?.trim() ?? execError.message,
+                stderr: describeExecFailure(execError),
                 exitCode: execError.code ?? 1,
             };
         }
@@ -258,7 +258,7 @@ export class CommandService {
             const execError = error as cp.ExecException & { stdout?: string; stderr?: string };
             return {
                 stdout: execError.stdout?.trim() ?? '',
-                stderr: execError.stderr?.trim() ?? execError.message,
+                stderr: describeExecFailure(execError),
                 exitCode: execError.code ?? 1,
             };
         }
@@ -346,6 +346,27 @@ export class CommandService {
         const toolPath = await this.getToolPath(toolName);
         return toolPath !== null;
     }
+}
+
+/**
+ * Builds the stderr text reported for a failed command.
+ *
+ * Node.js reports its own failures (e.g. exceeding maxBuffer) with a string
+ * code and leaves the reason out of stderr, so it is prepended here. Ordinary
+ * non-zero exits keep the stderr of the process unchanged.
+ *
+ * @param error - Rejection from exec or execFile.
+ * @returns Process stderr, including the Node.js failure reason when there is one.
+ */
+function describeExecFailure(error: cp.ExecException & { stderr?: string }): string {
+    const stderr = error.stderr?.trim();
+    if (stderr === undefined) {
+        return error.message;
+    }
+    if (typeof (error.code as unknown) === 'string') {
+        return [error.message, stderr].filter(Boolean).join('\n');
+    }
+    return stderr;
 }
 
 /**

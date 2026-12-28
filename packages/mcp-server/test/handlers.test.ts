@@ -60,8 +60,10 @@ const hoisted = vi.hoisted(() => {
     ]);
     const installCollection = vi.fn().mockResolvedValue('Collection installed successfully');
     const isLoaded = vi.fn(() => true);
+    const getLoadError = vi.fn((): string | null => null);
 
     const collectionsInstance = {
+        getLoadError,
         getPluginDocumentation,
         isLoaded,
         forceRefresh,
@@ -230,6 +232,7 @@ const hoisted = vi.hoisted(() => {
         getPlugins,
         installCollection,
         isLoaded,
+        getLoadError,
         galaxySearch: galaxyInstance.search,
         githubSearch: githubInstance.search,
         githubGetCollections: githubInstance.getCollections,
@@ -282,6 +285,7 @@ vi.mock('@ansible/developer-services', async (importOriginal) => {
 });
 
 import { McpToolHandler } from '../src/handlers';
+import { PluginSearchIndex } from '../src/pluginSearch';
 import type { McpToolResult, McpErrorDetail } from '../src/tools';
 import { ToxAnsibleService } from '@ansible/developer-services';
 
@@ -463,6 +467,90 @@ describe('McpToolHandler', () => {
 
         expect(err.code).toBe('NOT_FOUND');
         expect(err.message).toContain('Unknown creator tool');
+    });
+
+    describe('when the collection index failed to load', () => {
+        beforeEach(() => {
+            hoisted.getLoadError.mockReturnValue('ansible-doc failed: boom');
+        });
+
+        afterEach(async () => {
+            hoisted.getLoadError.mockReturnValue(null);
+            hoisted.getCollections.mockReturnValue(new Map());
+            await PluginSearchIndex.getInstance().rebuild();
+        });
+
+        it.each([
+            ['search_ansible_plugins', { query: 'copy' }],
+            ['list_ansible_collections', {}],
+            ['get_collection_plugins', { collection: 'ansible.builtin' }],
+        ])('%s returns the load error', async (tool, args) => {
+            const err = parseError(await handler.handleTool(tool, args));
+
+            expect(err.code).toBe('OPERATION_FAILED');
+            expect(err.message).toContain('ansible-doc failed: boom');
+        });
+
+        it.each([
+            ['list_ansible_collections', {}, 'Installed collections (1)'],
+            [
+                'list_ansible_collections',
+                { filter: 'nomatch' },
+                'No collections found matching "nomatch"',
+            ],
+            ['search_ansible_plugins', { query: 'copy' }, 'Found 1 plugins'],
+            ['search_ansible_plugins', { query: 'nomatch' }, 'No plugins found matching "nomatch"'],
+            ['get_collection_plugins', { collection: 'ansible.builtin' }, '**copy**'],
+            [
+                'get_collection_plugins',
+                { collection: 'ansible.builtin', plugin_type: 'filter' },
+                'No filters found in ansible.builtin.',
+            ],
+        ])('%s %j marks earlier data as possibly out of date', async (tool, args, expected) => {
+            const copy = {
+                name: 'copy',
+                fullName: 'ansible.builtin.copy',
+                shortDescription: 'Copy files to path',
+            };
+            hoisted.getCollections.mockReturnValue(
+                new Map([['ansible.builtin', { pluginTypes: new Map([['module', [copy]]]) }]]),
+            );
+            hoisted.listCollectionNames.mockReturnValue(['ansible.builtin']);
+
+            await PluginSearchIndex.getInstance().rebuild();
+
+            const result = await handler.handleTool(tool, args);
+
+            expect(result.isError).toBeUndefined();
+            expect(result.content[0].text).toContain(expected);
+            expect(result.content[0].text).toContain('may be out of date');
+            expect(result.content[0].text).toContain('ansible-doc failed: boom');
+
+            hoisted.getLoadError.mockReturnValue(null);
+            const fresh = await handler.handleTool(tool, args);
+
+            expect(fresh.content[0].text).toContain(expected);
+            expect(fresh.content[0].text).not.toContain('may be out of date');
+        });
+
+        it('get_collection_plugins reports a failed refresh instead of NOT_FOUND', async () => {
+            // The index is healthy until the forced refresh fails
+            hoisted.getLoadError.mockReturnValue(null);
+            hoisted.getCollections.mockReturnValue(new Map([['ansible.builtin', {}]]));
+            hoisted.getCollection.mockReturnValue(undefined);
+            hoisted.forceRefresh.mockImplementationOnce(() => {
+                hoisted.getLoadError.mockReturnValue('ansible-doc failed: boom');
+                return Promise.resolve(undefined);
+            });
+
+            const err = parseError(
+                await handler.handleTool('get_collection_plugins', { collection: 'missing.ns' }),
+            );
+
+            expect(err.code).toBe('OPERATION_FAILED');
+            expect(err.message).toContain('missing.ns');
+            expect(err.message).toContain('ansible-doc failed: boom');
+        });
     });
 
     describe('list_ansible_collections', () => {
