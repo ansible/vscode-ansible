@@ -235,6 +235,18 @@ export class McpToolHandler {
     }
 
     /**
+     * Builds the warning for responses that use data kept from before a failed refresh.
+     *
+     * @returns Text to append to the response, empty when the last load succeeded
+     */
+    private _staleDataNote(): string {
+        const loadError = CollectionsService.getInstance().getLoadError();
+        return loadError
+            ? `\n\n⚠ Refresh failed, so this data may be out of date: ${loadError}`
+            : '';
+    }
+
+    /**
      * Handles `search_ansible_plugins` by querying the plugin search index.
      *
      * @param args - Tool args: `query` (required), optional `plugin_type`, `collection`, `limit`
@@ -267,15 +279,11 @@ export class McpToolHandler {
             if (indexError) {
                 return indexError;
             }
-            const loadError = CollectionsService.getInstance().getLoadError();
-            const staleNote = loadError
-                ? `\n\n⚠ Refresh failed, so the plugin index may be out of date: ${loadError}`
-                : '';
             return {
                 content: [
                     {
                         type: 'text',
-                        text: `No plugins found matching "${query}".\n\nTry different search terms or check if the collection is installed using list_ansible_collections.${staleNote}`,
+                        text: `No plugins found matching "${query}".\n\nTry different search terms or check if the collection is installed using list_ansible_collections.${this._staleDataNote()}`,
                     },
                 ],
             };
@@ -289,7 +297,7 @@ export class McpToolHandler {
             content: [
                 {
                     type: 'text',
-                    text: `Found ${String(results.length)} plugins:\n\n${formatted}\n\n---\nUse \`get_plugin_documentation\` for full details or \`generate_ansible_task\` to create a task.`,
+                    text: `Found ${String(results.length)} plugins:\n\n${formatted}\n\n---\nUse \`get_plugin_documentation\` for full details or \`generate_ansible_task\` to create a task.${this._staleDataNote()}`,
                 },
             ],
         };
@@ -431,11 +439,6 @@ export class McpToolHandler {
             return indexError;
         }
 
-        const loadError = service.getLoadError();
-        const staleNote = loadError
-            ? `\n\n⚠ Refresh failed, so this list may be out of date: ${loadError}`
-            : '';
-
         const collections = service.listCollectionNames();
         const filter = args.filter as string;
 
@@ -451,7 +454,7 @@ export class McpToolHandler {
                     {
                         type: 'text',
                         text: filter
-                            ? `No collections found matching "${filter}".${staleNote}`
+                            ? `No collections found matching "${filter}".${this._staleDataNote()}`
                             : 'No Ansible collections installed.',
                     },
                 ],
@@ -470,7 +473,7 @@ export class McpToolHandler {
             content: [
                 {
                     type: 'text',
-                    text: `Installed collections (${String(filtered.length)}):\n\n${formatted}${staleNote}`,
+                    text: `Installed collections (${String(filtered.length)}):\n\n${formatted}${this._staleDataNote()}`,
                 },
             ],
         };
@@ -863,9 +866,10 @@ export class McpToolHandler {
                 content: [
                     {
                         type: 'text',
-                        text: pluginTypeFilter
-                            ? `No ${pluginTypeFilter}s found in ${collection}.`
-                            : `No plugins found in ${collection}.`,
+                        text:
+                            (pluginTypeFilter
+                                ? `No ${pluginTypeFilter}s found in ${collection}.`
+                                : `No plugins found in ${collection}.`) + this._staleDataNote(),
                     },
                 ],
             };
@@ -874,7 +878,7 @@ export class McpToolHandler {
         sections.push(`---\nUse \`get_plugin_documentation\` for full details on any plugin.`);
 
         return {
-            content: [{ type: 'text', text: sections.join('\n') }],
+            content: [{ type: 'text', text: sections.join('\n') + this._staleDataNote() }],
         };
     }
 

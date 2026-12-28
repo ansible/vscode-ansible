@@ -285,6 +285,7 @@ vi.mock('@ansible/developer-services', async (importOriginal) => {
 });
 
 import { McpToolHandler } from '../src/handlers';
+import { PluginSearchIndex } from '../src/pluginSearch';
 import type { McpToolResult, McpErrorDetail } from '../src/tools';
 import { ToxAnsibleService } from '@ansible/developer-services';
 
@@ -473,9 +474,10 @@ describe('McpToolHandler', () => {
             hoisted.getLoadError.mockReturnValue('ansible-doc failed: boom');
         });
 
-        afterEach(() => {
+        afterEach(async () => {
             hoisted.getLoadError.mockReturnValue(null);
             hoisted.getCollections.mockReturnValue(new Map());
+            await PluginSearchIndex.getInstance().rebuild();
         });
 
         it.each([
@@ -489,42 +491,46 @@ describe('McpToolHandler', () => {
             expect(err.message).toContain('ansible-doc failed: boom');
         });
 
-        it('list_ansible_collections marks earlier data as possibly out of date', async () => {
-            hoisted.getCollections.mockReturnValue(new Map([['ansible.builtin', {}]]));
+        it.each([
+            ['list_ansible_collections', {}, 'Installed collections (1)'],
+            [
+                'list_ansible_collections',
+                { filter: 'nomatch' },
+                'No collections found matching "nomatch"',
+            ],
+            ['search_ansible_plugins', { query: 'copy' }, 'Found 1 plugins'],
+            ['search_ansible_plugins', { query: 'nomatch' }, 'No plugins found matching "nomatch"'],
+            ['get_collection_plugins', { collection: 'ansible.builtin' }, '**copy**'],
+            [
+                'get_collection_plugins',
+                { collection: 'ansible.builtin', plugin_type: 'filter' },
+                'No filters found in ansible.builtin.',
+            ],
+        ])('%s %j marks earlier data as possibly out of date', async (tool, args, expected) => {
+            const copy = {
+                name: 'copy',
+                fullName: 'ansible.builtin.copy',
+                shortDescription: 'Copy files to path',
+            };
+            hoisted.getCollections.mockReturnValue(
+                new Map([['ansible.builtin', { pluginTypes: new Map([['module', [copy]]]) }]]),
+            );
             hoisted.listCollectionNames.mockReturnValue(['ansible.builtin']);
 
-            const result = await handler.handleTool('list_ansible_collections', {});
+            await PluginSearchIndex.getInstance().rebuild();
+
+            const result = await handler.handleTool(tool, args);
 
             expect(result.isError).toBeUndefined();
-            expect(result.content[0].text).toContain('ansible.builtin');
-            expect(result.content[0].text).toContain('may be out of date');
-        });
-
-        it('list_ansible_collections marks an empty filter result as possibly out of date', async () => {
-            hoisted.getCollections.mockReturnValue(new Map([['ansible.builtin', {}]]));
-            hoisted.listCollectionNames.mockReturnValue(['ansible.builtin']);
-
-            const result = await handler.handleTool('list_ansible_collections', {
-                filter: 'nomatch',
-            });
-
-            expect(result.isError).toBeUndefined();
-            expect(result.content[0].text).toContain('No collections found matching "nomatch"');
+            expect(result.content[0].text).toContain(expected);
             expect(result.content[0].text).toContain('may be out of date');
             expect(result.content[0].text).toContain('ansible-doc failed: boom');
-        });
 
-        it('search_ansible_plugins marks an empty result as possibly out of date', async () => {
-            hoisted.getCollections.mockReturnValue(new Map([['ansible.builtin', {}]]));
+            hoisted.getLoadError.mockReturnValue(null);
+            const fresh = await handler.handleTool(tool, args);
 
-            const result = await handler.handleTool('search_ansible_plugins', {
-                query: 'nomatch',
-            });
-
-            expect(result.isError).toBeUndefined();
-            expect(result.content[0].text).toContain('No plugins found matching "nomatch"');
-            expect(result.content[0].text).toContain('may be out of date');
-            expect(result.content[0].text).toContain('ansible-doc failed: boom');
+            expect(fresh.content[0].text).toContain(expected);
+            expect(fresh.content[0].text).not.toContain('may be out of date');
         });
 
         it('get_collection_plugins reports a failed refresh instead of NOT_FOUND', async () => {
