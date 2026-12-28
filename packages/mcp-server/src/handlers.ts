@@ -267,11 +267,15 @@ export class McpToolHandler {
             if (indexError) {
                 return indexError;
             }
+            const loadError = CollectionsService.getInstance().getLoadError();
+            const staleNote = loadError
+                ? `\n\n⚠ Refresh failed, so the plugin index may be out of date: ${loadError}`
+                : '';
             return {
                 content: [
                     {
                         type: 'text',
-                        text: `No plugins found matching "${query}".\n\nTry different search terms or check if the collection is installed using list_ansible_collections.`,
+                        text: `No plugins found matching "${query}".\n\nTry different search terms or check if the collection is installed using list_ansible_collections.${staleNote}`,
                     },
                 ],
             };
@@ -800,6 +804,17 @@ export class McpToolHandler {
         }
 
         if (!collectionData) {
+            // A failed refresh keeps earlier data, so absence is not confirmed
+            const loadError = service.getLoadError();
+            if (loadError) {
+                return mcpError({
+                    code: 'OPERATION_FAILED',
+                    recoverability: 'escalate',
+                    message: `Could not check whether collection "${collection}" is installed: ${loadError}`,
+                    suggestion: 'Fix the reported problem, then try again.',
+                });
+            }
+
             return mcpError({
                 code: 'NOT_FOUND',
                 recoverability: 'fail',

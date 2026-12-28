@@ -513,6 +513,38 @@ describe('McpToolHandler', () => {
             expect(result.content[0].text).toContain('may be out of date');
             expect(result.content[0].text).toContain('ansible-doc failed: boom');
         });
+
+        it('search_ansible_plugins marks an empty result as possibly out of date', async () => {
+            hoisted.getCollections.mockReturnValue(new Map([['ansible.builtin', {}]]));
+
+            const result = await handler.handleTool('search_ansible_plugins', {
+                query: 'nomatch',
+            });
+
+            expect(result.isError).toBeUndefined();
+            expect(result.content[0].text).toContain('No plugins found matching "nomatch"');
+            expect(result.content[0].text).toContain('may be out of date');
+            expect(result.content[0].text).toContain('ansible-doc failed: boom');
+        });
+
+        it('get_collection_plugins reports a failed refresh instead of NOT_FOUND', async () => {
+            // The index is healthy until the forced refresh fails
+            hoisted.getLoadError.mockReturnValue(null);
+            hoisted.getCollections.mockReturnValue(new Map([['ansible.builtin', {}]]));
+            hoisted.getCollection.mockReturnValue(undefined);
+            hoisted.forceRefresh.mockImplementationOnce(() => {
+                hoisted.getLoadError.mockReturnValue('ansible-doc failed: boom');
+                return Promise.resolve(undefined);
+            });
+
+            const err = parseError(
+                await handler.handleTool('get_collection_plugins', { collection: 'missing.ns' }),
+            );
+
+            expect(err.code).toBe('OPERATION_FAILED');
+            expect(err.message).toContain('missing.ns');
+            expect(err.message).toContain('ansible-doc failed: boom');
+        });
     });
 
     describe('list_ansible_collections', () => {
