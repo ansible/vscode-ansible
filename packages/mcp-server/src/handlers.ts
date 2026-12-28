@@ -427,6 +427,11 @@ export class McpToolHandler {
             return indexError;
         }
 
+        const loadError = service.getLoadError();
+        const staleNote = loadError
+            ? `\n\n⚠ Refresh failed, so this list may be out of date: ${loadError}`
+            : '';
+
         const collections = service.listCollectionNames();
         const filter = args.filter as string;
 
@@ -442,7 +447,7 @@ export class McpToolHandler {
                     {
                         type: 'text',
                         text: filter
-                            ? `No collections found matching "${filter}".`
+                            ? `No collections found matching "${filter}".${staleNote}`
                             : 'No Ansible collections installed.',
                     },
                 ],
@@ -456,11 +461,6 @@ export class McpToolHandler {
                 return `• ${name}${version}`;
             })
             .join('\n');
-
-        const loadError = service.getLoadError();
-        const staleNote = loadError
-            ? `\n\n⚠ Refresh failed, so this list may be out of date: ${loadError}`
-            : '';
 
         return {
             content: [

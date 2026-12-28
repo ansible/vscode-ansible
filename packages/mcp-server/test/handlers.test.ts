@@ -499,6 +499,20 @@ describe('McpToolHandler', () => {
             expect(result.content[0].text).toContain('ansible.builtin');
             expect(result.content[0].text).toContain('may be out of date');
         });
+
+        it('list_ansible_collections marks an empty filter result as possibly out of date', async () => {
+            hoisted.getCollections.mockReturnValue(new Map([['ansible.builtin', {}]]));
+            hoisted.listCollectionNames.mockReturnValue(['ansible.builtin']);
+
+            const result = await handler.handleTool('list_ansible_collections', {
+                filter: 'nomatch',
+            });
+
+            expect(result.isError).toBeUndefined();
+            expect(result.content[0].text).toContain('No collections found matching "nomatch"');
+            expect(result.content[0].text).toContain('may be out of date');
+            expect(result.content[0].text).toContain('ansible-doc failed: boom');
+        });
     });
 
     describe('list_ansible_collections', () => {
