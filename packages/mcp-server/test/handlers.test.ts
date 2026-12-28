@@ -60,8 +60,10 @@ const hoisted = vi.hoisted(() => {
     ]);
     const installCollection = vi.fn().mockResolvedValue('Collection installed successfully');
     const isLoaded = vi.fn(() => true);
+    const getLoadError = vi.fn((): string | null => null);
 
     const collectionsInstance = {
+        getLoadError,
         getPluginDocumentation,
         isLoaded,
         forceRefresh,
@@ -230,6 +232,7 @@ const hoisted = vi.hoisted(() => {
         getPlugins,
         installCollection,
         isLoaded,
+        getLoadError,
         galaxySearch: galaxyInstance.search,
         githubSearch: githubInstance.search,
         githubGetCollections: githubInstance.getCollections,
@@ -463,6 +466,39 @@ describe('McpToolHandler', () => {
 
         expect(err.code).toBe('NOT_FOUND');
         expect(err.message).toContain('Unknown creator tool');
+    });
+
+    describe('when the collection index failed to load', () => {
+        beforeEach(() => {
+            hoisted.getLoadError.mockReturnValue('ansible-doc failed: boom');
+        });
+
+        afterEach(() => {
+            hoisted.getLoadError.mockReturnValue(null);
+            hoisted.getCollections.mockReturnValue(new Map());
+        });
+
+        it.each([
+            ['search_ansible_plugins', { query: 'copy' }],
+            ['list_ansible_collections', {}],
+            ['get_collection_plugins', { collection: 'ansible.builtin' }],
+        ])('%s returns the load error', async (tool, args) => {
+            const err = parseError(await handler.handleTool(tool, args));
+
+            expect(err.code).toBe('OPERATION_FAILED');
+            expect(err.message).toContain('ansible-doc failed: boom');
+        });
+
+        it('list_ansible_collections marks earlier data as possibly out of date', async () => {
+            hoisted.getCollections.mockReturnValue(new Map([['ansible.builtin', {}]]));
+            hoisted.listCollectionNames.mockReturnValue(['ansible.builtin']);
+
+            const result = await handler.handleTool('list_ansible_collections', {});
+
+            expect(result.isError).toBeUndefined();
+            expect(result.content[0].text).toContain('ansible.builtin');
+            expect(result.content[0].text).toContain('may be out of date');
+        });
     });
 
     describe('list_ansible_collections', () => {

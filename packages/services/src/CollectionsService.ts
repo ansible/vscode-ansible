@@ -194,6 +194,11 @@ function readCollectionsCache(): CollectionsCache | null {
         if (fs.existsSync(cachePath)) {
             const content = fs.readFileSync(cachePath, 'utf8');
             const cache = JSON.parse(content) as CollectionsCache;
+            if (cache.collections.length === 0) {
+                // ansible.builtin is always present, so an empty index is a failed load
+                logMessage('Ignoring empty cache');
+                return null;
+            }
             const ageMs = Date.now() - new Date(cache.timestamp).getTime();
             const ageStr =
                 ageMs < 60000
@@ -271,6 +276,25 @@ function writeCollectionsCache(
     }
 }
 
+// The full ansible package (about 90 collections) produces a dump of about 158 MB
+const METADATA_DUMP_MAX_BUFFER = 256 * 1024 * 1024;
+
+const MAX_ERROR_LENGTH = 500;
+
+/**
+ * Condenses ansible-doc stderr to its relevant lines for user-facing errors.
+ *
+ * @param stderr - Raw stderr, which may contain many Ansible warnings.
+ * @returns Text without warning lines, limited to MAX_ERROR_LENGTH characters.
+ */
+function summarizeStderr(stderr: string): string {
+    return stderr
+        .split('\n')
+        .filter((line) => line.trim() && !/^\[(DEPRECATION )?WARNING\]/.test(line))
+        .join('\n')
+        .substring(0, MAX_ERROR_LENGTH);
+}
+
 interface CacheResult {
     collections: Map<string, CollectionData>;
     pluginDocs: Map<string, PluginData>;
@@ -316,6 +340,7 @@ export class CollectionsService {
     private _pluginDocs = new Map<string, PluginData>();
     private _loading = false;
     private _loaded = false;
+    private _loadError: string | null = null;
     private _backgroundRefreshing = false;
     private _onDidChange: SimpleEventEmitter<void> | { fire: () => void; event: unknown };
     public readonly onDidChange: unknown;
@@ -371,6 +396,15 @@ export class CollectionsService {
      */
     public isLoaded(): boolean {
         return this._loaded;
+    }
+
+    /**
+     * Get the reason the most recent load failed.
+     *
+     * @returns Error message, or null when the last load succeeded or none has finished.
+     */
+    public getLoadError(): string | null {
+        return this._loadError;
     }
 
     /**
@@ -515,9 +549,8 @@ export class CollectionsService {
                 `Full load complete, ${String(this._collections.size)} collections, ${String(this._pluginDocs.size)} plugin docs cached`,
             );
         } catch (error) {
-            this._log(
-                `Full load failed: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            this._loadError = error instanceof Error ? error.message : String(error);
+            this._log(`Full load failed: ${this._loadError}`);
         } finally {
             this._loading = false;
             (this._onDidChange as { fire: () => void }).fire();
@@ -543,9 +576,8 @@ export class CollectionsService {
                 `Force refresh complete, ${String(this._collections.size)} collections, ${String(this._pluginDocs.size)} plugin docs cached`,
             );
         } catch (error) {
-            this._log(
-                `Force refresh failed: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            this._loadError = error instanceof Error ? error.message : String(error);
+            this._log(`Force refresh failed: ${this._loadError}`);
         } finally {
             this._loading = false;
             (this._onDidChange as { fire: () => void }).fire();
@@ -553,12 +585,15 @@ export class CollectionsService {
     }
 
     /**
-     * Perform a full load of collections
+     * Perform a full load of collections, keeping existing data if it fails
      */
     private async _doFullLoad(): Promise<void> {
-        this._collections.clear();
-        this._pluginDocs.clear();
-        await this._loadCollectionsWithCommandService();
+        const collections = new Map<string, CollectionData>();
+        const pluginDocs = new Map<string, PluginData>();
+        await this._loadCollectionsWithCommandService(collections, pluginDocs);
+        this._collections = collections;
+        this._pluginDocs = pluginDocs;
+        this._loadError = null;
     }
 
     /**
@@ -594,6 +629,7 @@ export class CollectionsService {
             const newCount = tempCollections.size;
             this._collections = tempCollections;
             this._pluginDocs = tempDocs;
+            this._loadError = null;
 
             this._log(
                 `Background refresh complete: ${String(oldCount)} -> ${String(newCount)} collections, ${String(tempDocs.size)} plugin docs`,
@@ -622,9 +658,8 @@ export class CollectionsService {
                 }
             }
         } catch (error) {
-            this._log(
-                `Background refresh failed: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            this._loadError = error instanceof Error ? error.message : String(error);
+            this._log(`Background refresh failed: ${this._loadError}`);
             if (vscode) {
                 vscode.window.setStatusBarMessage(`$(error) Collections refresh failed`, 3000);
             }
@@ -856,18 +891,17 @@ export class CollectionsService {
     /**
      * Loads collection metadata via ade inspect and plugin docs via ansible-doc.
      *
-     * @param targetMap - Optional map to populate instead of the service instance maps.
-     * @param targetDocs - Optional plugin doc map used during background refresh.
+     * @param collections - Collection map to populate.
+     * @param pluginDocs - Plugin documentation map to populate.
+     * @throws {Error} When ansible-doc fails or its output cannot be parsed.
      */
     private async _loadCollectionsWithCommandService(
-        targetMap?: Map<string, CollectionData>,
-        targetDocs?: Map<string, PluginData>,
+        collections: Map<string, CollectionData>,
+        pluginDocs: Map<string, PluginData>,
     ): Promise<void> {
         const { getCommandService } = await import('./CommandService');
         const commandService = getCommandService();
 
-        const collections = targetMap ?? this._collections;
-        const pluginDocs = targetDocs ?? this._pluginDocs;
         try {
             // Run ade inspect and ansible-doc in parallel for speed
             const adePromise = (async () => {
@@ -905,12 +939,16 @@ export class CollectionsService {
                         ANSIBLE_WARNINGS: 'false',
                         ANSIBLE_NOCOLOR: '1',
                     },
-                    maxBuffer: 50 * 1024 * 1024,
+                    maxBuffer: METADATA_DUMP_MAX_BUFFER,
                 },
             );
 
             // Wait for both to complete
             const [adeData, ansibleDocResult] = await Promise.all([adePromise, ansibleDocPromise]);
+            if (ansibleDocResult.exitCode !== 0) {
+                const reason = summarizeStderr(ansibleDocResult.stderr);
+                throw new Error(`ansible-doc failed: ${reason || 'unknown error'}`);
+            }
             const result = ansibleDocResult.stdout;
 
             // Build collection info map from ade data
@@ -928,10 +966,9 @@ export class CollectionsService {
             }
 
             const metadata = extractMetadataJson(result);
-            if (!metadata) {
-                console.error('CollectionsService: No JSON found in ansible-doc output');
+            if (!metadata?.all) {
                 console.error('Output starts with:', result.substring(0, 100));
-                return;
+                throw new Error('ansible-doc returned incomplete or invalid JSON');
             }
 
             const parsed = parseMetadataDump(metadata, collectionInfoMap);

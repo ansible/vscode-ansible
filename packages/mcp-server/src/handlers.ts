@@ -215,6 +215,26 @@ export class McpToolHandler {
     // === Discovery Handlers ===
 
     /**
+     * Reports a failed collection index load when there is no earlier data to serve.
+     *
+     * @returns Structured error, or null when the index is usable
+     */
+    private _collectionIndexError(): McpToolResult | null {
+        const service = CollectionsService.getInstance();
+        const loadError = service.getLoadError();
+        if (!loadError || service.getCollections().size > 0) {
+            return null;
+        }
+        return mcpError({
+            code: 'OPERATION_FAILED',
+            recoverability: 'escalate',
+            message: `Could not index installed collections: ${loadError}`,
+            suggestion:
+                'Fix the reported problem, then call list_ansible_collections to rebuild the index.',
+        });
+    }
+
+    /**
      * Handles `search_ansible_plugins` by querying the plugin search index.
      *
      * @param args - Tool args: `query` (required), optional `plugin_type`, `collection`, `limit`
@@ -243,6 +263,10 @@ export class McpToolHandler {
         });
 
         if (results.length === 0) {
+            const indexError = this._collectionIndexError();
+            if (indexError) {
+                return indexError;
+            }
             return {
                 content: [
                     {
@@ -398,6 +422,11 @@ export class McpToolHandler {
         // This is the primary discovery tool, so freshness is important
         await service.forceRefresh();
 
+        const indexError = this._collectionIndexError();
+        if (indexError) {
+            return indexError;
+        }
+
         const collections = service.listCollectionNames();
         const filter = args.filter as string;
 
@@ -428,11 +457,16 @@ export class McpToolHandler {
             })
             .join('\n');
 
+        const loadError = service.getLoadError();
+        const staleNote = loadError
+            ? `\n\n⚠ Refresh failed, so this list may be out of date: ${loadError}`
+            : '';
+
         return {
             content: [
                 {
                     type: 'text',
-                    text: `Installed collections (${String(filtered.length)}):\n\n${formatted}`,
+                    text: `Installed collections (${String(filtered.length)}):\n\n${formatted}${staleNote}`,
                 },
             ],
         };
@@ -748,6 +782,11 @@ export class McpToolHandler {
 
         if (!service.isLoaded()) {
             await service.refresh();
+        }
+
+        const indexError = this._collectionIndexError();
+        if (indexError) {
+            return indexError;
         }
 
         let collectionData = service.getCollection(collection);

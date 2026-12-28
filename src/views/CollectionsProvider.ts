@@ -3,10 +3,15 @@ import { CollectionsService, CollectionInfo, PluginInfo } from '@ansible/develop
 import type { PythonEnvironmentService } from '@src/services/PythonEnvironmentService';
 import { log } from '@src/extension';
 
-type TreeNode = CollectionNode | PluginTypeNode | PluginNode | LoadingNode;
+type TreeNode = CollectionNode | PluginTypeNode | PluginNode | LoadingNode | ErrorNode;
 
 interface LoadingNode {
     type: 'loading';
+}
+
+interface ErrorNode {
+    type: 'error';
+    message: string;
 }
 
 interface CollectionNode {
@@ -94,7 +99,7 @@ export class CollectionsProvider implements vscode.TreeDataProvider<TreeNode> {
     }
 
     /**
-     * Render a collection, plugin type, plugin, or loading node.
+     * Render a collection, plugin type, plugin, loading, or error node.
      * @param element - Tree node to display
      * @returns Tree item with labels, icons, and commands for plugin nodes
      */
@@ -106,6 +111,17 @@ export class CollectionsProvider implements vscode.TreeDataProvider<TreeNode> {
             );
             item.iconPath = new vscode.ThemeIcon('sync~spin');
             item.tooltip = 'Scanning installed collections and plugins. This may take a moment.';
+            return item;
+        }
+
+        if (element.type === 'error') {
+            const item = new vscode.TreeItem(
+                'Could not index collections',
+                vscode.TreeItemCollapsibleState.None,
+            );
+            item.iconPath = new vscode.ThemeIcon('error');
+            item.description = element.message;
+            item.tooltip = element.message;
             return item;
         }
 
@@ -167,6 +183,10 @@ export class CollectionsProvider implements vscode.TreeDataProvider<TreeNode> {
      */
     getChildren(element?: TreeNode): Thenable<TreeNode[]> {
         if (!element) {
+            const loadError = this._service.getLoadError();
+            if (loadError && !this._service.isLoading() && !this._service.isLoaded()) {
+                return Promise.resolve([{ type: 'error', message: loadError }]);
+            }
             if (this._service.isLoading() || !this._service.isLoaded()) {
                 log(
                     `CollectionsProvider: getChildren - loading=${String(this._service.isLoading())}, loaded=${String(this._service.isLoaded())}`,
